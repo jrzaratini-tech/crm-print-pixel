@@ -629,6 +629,74 @@
         .iva-card-warning.visible {
             display: block;
         }
+
+        .iva-register-btn {
+            width: 100%;
+            margin-top: 9px;
+            padding: 8px 10px;
+            border: 0;
+            border-radius: 9px;
+            background: #6d28d9;
+            color: #fff;
+            font-size: 11px;
+            font-weight: 900;
+            cursor: pointer;
+        }
+
+        .iva-register-btn:hover { background: #5b21b6; }
+
+        .iva-dialog {
+            width: min(520px, calc(100vw - 32px));
+            padding: 0;
+            border: 0;
+            border-radius: 16px;
+            box-shadow: 0 24px 70px rgba(15, 23, 42, .3);
+        }
+
+        .iva-dialog::backdrop { background: rgba(15, 23, 42, .58); }
+
+        .iva-dialog-form { padding: 24px; }
+
+        .iva-dialog-form h2 { margin: 0 0 7px; color: #312e81; font-size: 21px; }
+
+        .iva-dialog-form > p { margin: 0 0 18px; color: #64748b; font-size: 14px; line-height: 1.45; }
+
+        .iva-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+        .iva-form-grid label { color: #334155; font-size: 13px; font-weight: 800; }
+
+        .iva-form-grid input {
+            width: 100%;
+            margin-top: 6px;
+            padding: 10px 11px;
+            border: 1px solid #cbd5e1;
+            border-radius: 9px;
+            font: inherit;
+        }
+
+        .iva-form-error { min-height: 20px; margin-top: 12px; color: #b91c1c; font-size: 13px; font-weight: 800; }
+
+        .iva-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+
+        .iva-dialog-actions button {
+            padding: 10px 16px;
+            border-radius: 9px;
+            border: 1px solid #cbd5e1;
+            background: #fff;
+            color: #334155;
+            font-weight: 900;
+            cursor: pointer;
+        }
+
+        .iva-dialog-actions button[type="submit"] { border-color: #6d28d9; background: #6d28d9; color: #fff; }
+
+        .notification-item.warning { border-left: 4px solid #f59e0b; }
+        .notification-item.critical { border-left: 4px solid #dc2626; background: #fff1f2; }
+        .notification-item.critical .notification-title { color: #991b1b; }
+
+        @media (max-width: 560px) {
+            .iva-form-grid { grid-template-columns: 1fr; }
+        }
         
         .positive { 
             color: var(--success-color);
@@ -1564,7 +1632,7 @@
                 </div>
             </div>
 
-            <div class="metric-card iva">
+            <div class="metric-card iva" id="iva-card">
                 <div class="metric-header">
                     <div class="metric-title">IVA — Apuramento Trimestral</div>
                     <div class="metric-icon iva">
@@ -1589,6 +1657,7 @@
                     <div class="iva-card-meta" data-bind="iva.documentos">0 vendas · 0 compras</div>
                     <div class="iva-card-warning" data-bind="iva.pendentes"></div>
                     <div class="iva-card-deadline" data-bind="iva.prazo">Prazos: --/--/----</div>
+                    <button class="iva-register-btn" id="ivaRegisterBtn" type="button">Registar declaração / pagamento</button>
                 </div>
             </div>
         </div>
@@ -1770,6 +1839,32 @@
         </div>
     </div>
 
+    <dialog class="iva-dialog" id="ivaDeclarationDialog">
+        <form class="iva-dialog-form" id="ivaDeclarationForm">
+            <h2>Registar IVA oficial</h2>
+            <p id="ivaDeclarationPeriod">Guarde o valor da declaração entregue. O CRM manterá a estimativa separada para permitir conferir diferenças.</p>
+            <div class="iva-form-grid">
+                <label>Valor oficial a pagar (€)
+                    <input id="ivaOfficialValue" name="officialValue" type="number" min="0" step="0.01" inputmode="decimal" required>
+                </label>
+                <label>Data de entrega
+                    <input id="ivaDeliveredAt" name="deliveredAt" type="date" required>
+                </label>
+                <label>Data de pagamento
+                    <input id="ivaPaidAt" name="paidAt" type="date">
+                </label>
+                <label>Referência / nota
+                    <input id="ivaReference" name="reference" type="text" maxlength="160" placeholder="Declaração periódica de IVA">
+                </label>
+            </div>
+            <div class="iva-form-error" id="ivaFormError" role="alert"></div>
+            <div class="iva-dialog-actions">
+                <button type="button" id="ivaDeclarationCancel">Cancelar</button>
+                <button type="submit" id="ivaDeclarationSave">Guardar valor oficial</button>
+            </div>
+        </form>
+    </dialog>
+
     <script>
         // ============================================
         // SISTEMA DE DASHBOARD - CORRIGIDO E OTIMIZADO
@@ -1792,6 +1887,17 @@
             const notificationPanel = document.getElementById('notificationPanel');
             const notificationList = document.getElementById('notificationList');
             const notificationReadAll = document.getElementById('notificationReadAll');
+            const ivaRegisterBtn = document.getElementById('ivaRegisterBtn');
+            const ivaDeclarationDialog = document.getElementById('ivaDeclarationDialog');
+            const ivaDeclarationForm = document.getElementById('ivaDeclarationForm');
+            const ivaDeclarationPeriod = document.getElementById('ivaDeclarationPeriod');
+            const ivaOfficialValue = document.getElementById('ivaOfficialValue');
+            const ivaDeliveredAt = document.getElementById('ivaDeliveredAt');
+            const ivaPaidAt = document.getElementById('ivaPaidAt');
+            const ivaReference = document.getElementById('ivaReference');
+            const ivaFormError = document.getElementById('ivaFormError');
+            const ivaDeclarationCancel = document.getElementById('ivaDeclarationCancel');
+            const ivaDeclarationSave = document.getElementById('ivaDeclarationSave');
             const deliveryCalendarBtn = document.getElementById('deliveryCalendarBtn');
             const deliveryCalendarOverlay = document.getElementById('deliveryCalendarOverlay');
             const deliveryCalendarClose = document.getElementById('deliveryCalendarClose');
@@ -1924,6 +2030,10 @@
                     processarEFiltrarDados();
                 });
 
+                ivaRegisterBtn?.addEventListener('click', abrirRegistoIva);
+                ivaDeclarationCancel?.addEventListener('click', () => ivaDeclarationDialog.close());
+                ivaDeclarationForm?.addEventListener('submit', guardarRegistoIva);
+
                 document.querySelectorAll('[data-open-page]').forEach(card => {
                     const abrirDestino = () => {
                         window.location.href = card.dataset.openPage;
@@ -1971,6 +2081,59 @@
                 });
                 plannerFindDate.addEventListener('click', planejarPrazoEntrega);
                 plannerStartDate.value = formatDateKey(new Date());
+            }
+
+            function periodoIvaSelecionado() {
+                return `${anoIvaSelecionado}-Q${trimestreIvaSelecionado}`;
+            }
+
+            function dataLocalHoje() {
+                const agora = new Date();
+                const local = new Date(agora.getTime() - agora.getTimezoneOffset() * 60000);
+                return local.toISOString().slice(0, 10);
+            }
+
+            function abrirRegistoIva() {
+                const declaracao = todosEventos
+                    .filter(evento => !evento.deleted && evento.schema === 'iva_declaracao' && Number(evento.payload?.ano) === anoIvaSelecionado && Number(evento.payload?.trimestre) === trimestreIvaSelecionado)
+                    .sort((a, b) => new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0))[0]?.payload || {};
+                const estimativa = Number(dadosCore?.iva?.saldo || 0);
+                ivaDeclarationPeriod.textContent = `${trimestreIvaSelecionado}.º trimestre de ${anoIvaSelecionado}. Estimativa atual do CRM: ${estimativa.toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' })}. O valor oficial ficará separado da estimativa.`;
+                ivaOfficialValue.value = declaracao.saldo ?? '';
+                ivaDeliveredAt.value = declaracao.entregueEm || dataLocalHoje();
+                ivaPaidAt.value = declaracao.pagoEm || '';
+                ivaReference.value = declaracao.referencia || '';
+                ivaFormError.textContent = '';
+                ivaDeclarationDialog.showModal();
+            }
+
+            async function guardarRegistoIva(event) {
+                event.preventDefault();
+                ivaFormError.textContent = '';
+                ivaDeclarationSave.disabled = true;
+                ivaDeclarationSave.textContent = 'A guardar…';
+                try {
+                    const response = await fetch(`/api/fiscal/quarters/${encodeURIComponent(periodoIvaSelecionado())}/declaration`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            officialValue: ivaOfficialValue.value,
+                            deliveredAt: ivaDeliveredAt.value,
+                            paidAt: ivaPaidAt.value,
+                            reference: ivaReference.value
+                        })
+                    });
+                    const data = await response.json();
+                    if (!response.ok || !data.success) throw new Error(data.message || 'Não foi possível guardar o IVA oficial.');
+                    ivaDeclarationDialog.close();
+                    solicitarTodosDadosAoCore();
+                    carregarNotificacoes();
+                } catch (error) {
+                    ivaFormError.textContent = error.message;
+                } finally {
+                    ivaDeclarationSave.disabled = false;
+                    ivaDeclarationSave.textContent = 'Guardar valor oficial';
+                }
             }
             
             // Alternar modo privacidade
@@ -2030,9 +2193,9 @@
                 notificationList.innerHTML = crmNotifications.map(notification => {
                     const href = notification.orderId
                         ? `faturacao.html?orderId=${encodeURIComponent(notification.orderId)}&stripe=1`
-                        : '#';
+                        : notification.type === 'fiscal_deadline' ? '#iva-card' : '#';
                     return `
-                        <a class="notification-item ${notification.read ? '' : 'unread'}" href="${href}" data-notification-id="${escapeHtml(notification.id)}">
+                        <a class="notification-item ${notification.read ? '' : 'unread'} ${escapeHtml(notification.severity || '')}" href="${href}" data-notification-id="${escapeHtml(notification.id)}">
                             <div class="notification-title">
                                 <span>${escapeHtml(notification.title || 'Notificacao')}</span>
                                 <span class="notification-dot"></span>
@@ -2054,9 +2217,6 @@
                 notificationToggle.classList.toggle('active', notificationsOpen);
                 if (notificationsOpen) {
                     await carregarNotificacoes();
-                    if (crmNotifications.some(notification => !notification.read)) {
-                        marcarNotificacoesComoLidas();
-                    }
                 }
             }
 
@@ -3057,14 +3217,17 @@
                     const oficial = declaracaoOficial.payload;
                     resumoIva = {
                         ...resumoIva,
-                        ivaVendas: Number(oficial.ivaVendas || 0),
-                        ivaComprasDedutivel: Number(oficial.ivaComprasDedutivel || 0),
+                        ...(oficial.ivaVendas !== undefined && oficial.ivaVendas !== null ? { ivaVendas: Number(oficial.ivaVendas) } : {}),
+                        ...(oficial.ivaComprasDedutivel !== undefined && oficial.ivaComprasDedutivel !== null ? { ivaComprasDedutivel: Number(oficial.ivaComprasDedutivel) } : {}),
                         saldo: Number(oficial.saldo || 0),
                         situacao: Number(oficial.saldo || 0) > 0 ? 'pagar' : Number(oficial.saldo || 0) < 0 ? 'receber' : 'equilibrado',
                         estadoPeriodo: 'declarado',
                         apuramentoOficial: true,
-                        entregueEm: new Date(oficial.entregueEm),
+                        entregueEm: new Date(`${oficial.entregueEm}T12:00:00`),
                         referenciaOficial: oficial.referencia || 'Declaração entregue',
+                        pagoEm: oficial.pagoEm ? new Date(`${oficial.pagoEm}T12:00:00`) : null,
+                        estimativaCrmNoRegisto: Number(oficial.estimativaCrmNoRegisto || 0),
+                        diferencaDaEstimativa: Number(oficial.diferencaDaEstimativa || 0),
                         comprasPorClassificar: 0,
                         comprasNifInvalido: 0
                     };
@@ -3194,7 +3357,11 @@
                 if (ivaEstado) ivaEstado.textContent = dados.iva.estadoPeriodo === 'declarado' ? 'Declaração entregue' : dados.iva.estadoPeriodo === 'atual' ? 'Estimativa até hoje' : dados.iva.estadoPeriodo === 'encerrado' ? 'Período encerrado' : 'Ainda não iniciado';
                 if (ivaLiquidado) ivaLiquidado.textContent = formatarMoeda(dados.iva.ivaVendas);
                 if (ivaDedutivel) ivaDedutivel.textContent = formatarMoeda(dados.iva.ivaComprasDedutivel);
-                if (ivaDocumentos) ivaDocumentos.textContent = dados.iva.apuramentoOficial ? dados.iva.referenciaOficial : `${dados.iva.documentosVenda} documento(s) de venda · ${dados.iva.documentosCompra} de compra`;
+                if (ivaDocumentos) {
+                    ivaDocumentos.textContent = dados.iva.apuramentoOficial
+                        ? `${dados.iva.referenciaOficial} · estimativa CRM no registo ${formatarMoeda(dados.iva.estimativaCrmNoRegisto)} · diferença ${formatarMoeda(dados.iva.diferencaDaEstimativa)}`
+                        : `${dados.iva.documentosVenda} documento(s) de venda · ${dados.iva.documentosCompra} de compra`;
+                }
                 if (ivaPendentes) {
                     const alertas = [];
                     if (dados.iva.comprasPorClassificar) alertas.push(`${dados.iva.comprasPorClassificar} compra(s) aguardam classificação`);
@@ -3204,7 +3371,9 @@
                 }
                 if (ivaPrazo) {
                     if (dados.iva.apuramentoOficial) {
-                        ivaPrazo.textContent = `Entregue em ${formatarData(dados.iva.entregueEm)} · Pagamento até ${formatarData(dados.iva.pagamento)}`;
+                        ivaPrazo.textContent = dados.iva.pagoEm
+                            ? `Entregue em ${formatarData(dados.iva.entregueEm)} · Pago em ${formatarData(dados.iva.pagoEm)}`
+                            : `Entregue em ${formatarData(dados.iva.entregueEm)} · Pagamento até ${formatarData(dados.iva.pagamento)}`;
                     } else {
                         const apuramento = dados.iva.estadoPeriodo === 'atual' ? `Apurado até ${formatarData(dados.iva.apuradoAte)} · ` : '';
                         ivaPrazo.textContent = `${apuramento}Declaração até ${formatarData(dados.iva.entregaDeclaracao)} · Pagamento até ${formatarData(dados.iva.pagamento)}`;

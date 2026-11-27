@@ -144,3 +144,16 @@ test('interpreta valores monetarios em formato portugues', () => {
   assert.equal(FINANCEIRO.numero('€ 1.608,21'), 1608.21);
   assert.equal(FINANCEIRO.ivaRegistado({ iva: '€ 583,23' }), 583.23);
 });
+
+test('abre a entrega no dia seguinte ao trimestre e distingue atrasos de declaracao e pagamento', () => {
+  const disponivel = FINANCEIRO.estadoObrigacaoIva('2026-08-01', '2026-10-01T09:00:00');
+  assert.equal(disponivel.estado, 'declaracao_disponivel');
+  assert.equal(disponivel.aberturaDeclaracao.getMonth(), 9);
+  assert.equal(disponivel.aberturaDeclaracao.getDate(), 1);
+
+  assert.equal(FINANCEIRO.estadoObrigacaoIva('2026-08-01', '2026-11-21T09:00:00').estado, 'declaracao_atrasada');
+  assert.equal(FINANCEIRO.estadoObrigacaoIva('2026-08-01', '2026-11-27T09:00:00').estado, 'declaracao_pagamento_atrasados');
+  assert.equal(FINANCEIRO.estadoObrigacaoIva('2026-08-01', '2026-11-27T09:00:00', { entregueEm: '2026-11-21' }).estado, 'pagamento_atrasado');
+  assert.equal(FINANCEIRO.estadoObrigacaoIva('2026-08-01', '2026-11-27T09:00:00', { entregueEm: '2026-11-21', pagoEm: '2026-11-27' }).estado, 'concluido');
+  assert.equal(FINANCEIRO.estadoObrigacaoIva('2026-08-01', '2026-11-24T09:00:00', { entregueEm: '2026-11-20', valorPago: 0 }).estado, 'pagamento_pendente');
+});

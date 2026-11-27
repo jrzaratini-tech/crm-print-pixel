@@ -95,6 +95,12 @@
         return ajustada;
     }
 
+    function fimDoDia(data) {
+        const ajustada = new Date(data);
+        ajustada.setHours(23, 59, 59, 999);
+        return ajustada;
+    }
+
     function trimestreFiscal(referencia = new Date()) {
         const data = referencia instanceof Date ? referencia : new Date(referencia);
         const ano = data.getFullYear();
@@ -107,9 +113,29 @@
             trimestre,
             inicio: new Date(ano, mesInicial, 1),
             fim: new Date(ano, mesInicial + 3, 0, 23, 59, 59, 999),
-            entregaDeclaracao: proximoDiaUtil(new Date(ano, mesPrazo, 20)),
-            pagamento: proximoDiaUtil(new Date(ano, mesPrazo, 25))
+            aberturaDeclaracao: new Date(ano, mesInicial + 3, 1),
+            entregaDeclaracao: fimDoDia(proximoDiaUtil(new Date(ano, mesPrazo, 20))),
+            pagamento: fimDoDia(proximoDiaUtil(new Date(ano, mesPrazo, 25)))
         };
+    }
+
+    function estadoObrigacaoIva(referencia = new Date(), agora = new Date(), declaracao = {}) {
+        const periodo = trimestreFiscal(referencia);
+        const dataAtual = agora instanceof Date ? agora : new Date(agora);
+        const entregue = Boolean(declaracao.entregueEm || declaracao.declaradaEm || declaracao.status === 'entregue' || declaracao.status === 'pago');
+        const pago = Boolean(declaracao.pagoEm || declaracao.status === 'pago');
+        let estado = 'indisponivel';
+
+        if (dataAtual >= periodo.aberturaDeclaracao) {
+            if (!entregue && dataAtual > periodo.pagamento) estado = 'declaracao_pagamento_atrasados';
+            else if (!entregue && dataAtual > periodo.entregaDeclaracao) estado = 'declaracao_atrasada';
+            else if (!entregue) estado = 'declaracao_disponivel';
+            else if (!pago && dataAtual > periodo.pagamento) estado = 'pagamento_atrasado';
+            else if (!pago) estado = 'pagamento_pendente';
+            else estado = 'concluido';
+        }
+
+        return { ...periodo, estado, entregue, pago };
     }
 
     function dataDoEvento(evento = {}) {
@@ -202,6 +228,7 @@
         estadoNifCompra,
         ivaCompraDedutivel,
         trimestreFiscal,
+        estadoObrigacaoIva,
         resumoIvaTrimestral
     };
 });

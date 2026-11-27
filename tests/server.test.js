@@ -685,6 +685,19 @@ test('prepara dossier fiscal e exige validação nominal antes do fecho trimestr
   assert.equal(preview.body.report.summary.ivaVendas, 230);
   assert.equal(preview.body.report.readyToClose, true);
 
+  const declared = await post('/api/fiscal/quarters/2031-Q1/declaration', {
+    officialValue: '255,02', deliveredAt: '2031-05-20', paidAt: '2031-05-25', reference: 'Declaração submetida no Portal das Finanças'
+  });
+  assert.equal(declared.response.status, 201);
+  assert.equal(declared.body.declaration.saldo, 255.02);
+  assert.equal(declared.body.declaration.status, 'pago');
+  assert.equal(declared.body.comparison.estimatedValue, 230);
+  assert.equal(declared.body.comparison.difference, 25.02);
+
+  const previewWithDeclaration = await request('/api/fiscal/quarters/2031-Q1');
+  assert.equal(previewWithDeclaration.body.declaration.saldo, 255.02);
+  assert.equal(previewWithDeclaration.body.declaration.pagoEm, '2031-05-25');
+
   const rejected = await post('/api/fiscal/quarters/2031-Q1/close', { accountantConfirmed: false });
   assert.equal(rejected.response.status, 400);
   const closed = await post('/api/fiscal/quarters/2031-Q1/close', { accountantConfirmed: true, accountantName: 'Contabilista de Teste', notes: 'Valores validados.' });

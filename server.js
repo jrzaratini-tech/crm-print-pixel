@@ -4,6 +4,7 @@ const cors = require('cors');
 const path = require('path');
 const { db } = require('./firebase.js');
 const QR_FISCAL = require('./core/qr-fiscal.js');
+const FINANCEIRO = require('./core/financeiro.js');
 const GESTAO = require('./core/gestao.js');
 const ROTULOS = require('./core/rotulos.js');
 const AI_POLICY = require('./core/ai-policy.js');
@@ -58,7 +59,8 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const AUTH_DISABLED = process.env.CRM_AUTH_DISABLED === 'true';
 const CRM_USERNAME = process.env.CRM_USERNAME || '';
 const CRM_PASSWORD = process.env.CRM_PASSWORD || '';
-const CRM_COMPANY_NIF = String(process.env.CRM_COMPANY_NIF || '').replace(/\D/g, '');
+const CRM_COMPANY_NIF_CONFIGURED = String(process.env.CRM_COMPANY_NIF || '').replace(/\D/g, '');
+const CRM_COMPANY_NIF = CRM_COMPANY_NIF_CONFIGURED || '301621500';
 const CRM_MOBILE_ACCESS_KEY = process.env.CRM_MOBILE_ACCESS_KEY || (!IS_PRODUCTION ? 'dev-mobile-key' : '');
 const MOLONI_MODE = process.env.MOLONI_MODE === 'live' ? 'live' : 'mock';
 const MOLONI_CLIENT_ID = process.env.MOLONI_CLIENT_ID || '';
@@ -1188,13 +1190,96 @@ async function registerStripePaymentFromSession(session = {}) {
   return { payload: updatedPayload, notificationCreated };
 }
 
+function lisbonDateKey(value = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(value instanceof Date ? value : new Date(value));
+  const part = type => parts.find(item => item.type === type)?.value || '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function fiscalPeriodLabel(period) {
+  const match = /^(\d{4})-Q([1-4])$/.exec(String(period || ''));
+  return match ? `${match[2]}.\u00ba trimestre de ${match[1]}` : String(period || '');
+}
+
+function fiscalDeclarationEventId(period) {
+  return `iva_declaracao_${String(period || '').replace('-', '_')}`;
+}
+
+async function fiscalDeclaration(period) {
+  const snapshot = await db.collection('events').doc(fiscalDeclarationEventId(period)).get();
+  if (!snapshot.exists || snapshot.data()?.deleted || snapshot.data()?.schema !== 'iva_declaracao') return null;
+  return { id: snapshot.id, ...snapshot.data().payload };
+}
+
+async function ensureFiscalDailyNotifications(now = new Date()) {
+  const currentYear = Number(new Intl.DateTimeFormat('en', { timeZone: 'Europe/Lisbon', year: 'numeric' }).format(now));
+  const currentMonth = Number(new Intl.DateTimeFormat('en', { timeZone: 'Europe/Lisbon', month: 'numeric' }).format(now));
+  const currentQuarterIndex = currentYear * 4 + Math.floor((currentMonth - 1) / 3);
+  const dayKey = lisbonDateKey(now);
+
+  for (let offset = 0; offset < 6; offset += 1) {
+    const index = currentQuarterIndex - offset;
+    const year = Math.floor(index / 4);
+    const quarter = (index % 4) + 1;
+    if (year < 2026 || (year === 2026 && quarter < 3)) continue;
+    const period = `${year}-Q${quarter}`;
+    const declaration = await fiscalDeclaration(period);
+    const obligation = FINANCEIRO.estadoObrigacaoIva(new Date(year, (quarter - 1) * 3, 15, 12), now, declaration || {});
+    if (['indisponivel', 'concluido'].includes(obligation.estado)) continue;
+
+    const id = `fiscal_${period.replace('-', '_')}_${dayKey}`;
+    const notificationRef = db.collection('crm_notifications').doc(id);
+    const existing = await notificationRef.get();
+    if (existing.exists) continue;
+
+    const declarationDeadline = obligation.entregaDeclaracao.toLocaleDateString('pt-PT', { timeZone: 'Europe/Lisbon' });
+    const paymentDeadline = obligation.pagamento.toLocaleDateString('pt-PT', { timeZone: 'Europe/Lisbon' });
+    const label = fiscalPeriodLabel(period);
+    const copy = {
+      declaracao_disponivel: {
+        title: `IVA: declaração do ${label} já pode ser entregue`,
+        message: `Entregue já. Prazo da declaração: ${declarationDeadline}; pagamento: ${paymentDeadline}. Este aviso será repetido diariamente até ficar registada.`,
+        severity: 'warning'
+      },
+      declaracao_atrasada: {
+        title: `URGENTE: declaração de IVA do ${label} em atraso`,
+        message: `O prazo terminou em ${declarationDeadline}. Entregue imediatamente; o pagamento vence em ${paymentDeadline}.`,
+        severity: 'critical'
+      },
+      declaracao_pagamento_atrasados: {
+        title: `URGENTE: declaração e pagamento de IVA em atraso`,
+        message: `${label}: declaração vencida em ${declarationDeadline} e pagamento vencido em ${paymentDeadline}. Regularize e registe no CRM hoje.`,
+        severity: 'critical'
+      },
+      pagamento_pendente: {
+        title: `IVA: pagamento do ${label} pendente`,
+        message: `A declaração está registada. Efetue e registe o pagamento até ${paymentDeadline}.`,
+        severity: 'warning'
+      },
+      pagamento_atrasado: {
+        title: `URGENTE: pagamento de IVA do ${label} em atraso`,
+        message: `A declaração está entregue, mas o pagamento venceu em ${paymentDeadline}. Regularize e registe no CRM hoje.`,
+        severity: 'critical'
+      }
+    }[obligation.estado];
+
+    await notificationRef.set({
+      id, type: 'fiscal_deadline', period, ...copy,
+      read: false, resolved: false, createdAt: now.toISOString(), updatedAt: now.toISOString()
+    });
+  }
+}
+
 async function crmNotifications(limit = 20) {
+  await ensureFiscalDailyNotifications();
   const normalizedLimit = Math.max(1, Math.min(100, Number(limit) || 20));
   const snapshot = await db.collection('crm_notifications').get();
   const notifications = [];
   snapshot.forEach(doc => {
     const data = doc.data() || {};
-    if (data.deleted) return;
+    if (data.deleted || data.resolved) return;
     notifications.push(sanitizeForResponse({ id: doc.id, ...data }));
   });
   notifications.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
@@ -1579,9 +1664,9 @@ function normalizeMobileDocument(body = {}) {
   if (!documento.valorBruto && documento.valorTotal) {
     documento.valorBruto = Math.max(0, Math.round((documento.valorTotal - documento.valorIVA) * 100) / 100);
   }
-  if (CRM_COMPANY_NIF && !salaryOnly) {
-    if (documento.nifEmitente === CRM_COMPANY_NIF) documento.entryType = 'income';
-    else if (documento.nifAdquirente === CRM_COMPANY_NIF) documento.entryType = 'expense';
+  if (CRM_COMPANY_NIF_CONFIGURED && !salaryOnly) {
+    if (documento.nifEmitente === CRM_COMPANY_NIF_CONFIGURED) documento.entryType = 'income';
+    else if (documento.nifAdquirente === CRM_COMPANY_NIF_CONFIGURED) documento.entryType = 'expense';
   }
   return documento;
 }
@@ -1598,10 +1683,10 @@ function validateMobileDocument(documento) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(documento.dataCompra)) errors.push('Data da fatura invalida.');
   if (!(documento.valorTotal > 0)) errors.push('Total da fatura invalido.');
   if (documento.valorIVA > documento.valorTotal) errors.push('IVA superior ao total da fatura.');
-  if (CRM_COMPANY_NIF) {
+  if (CRM_COMPANY_NIF_CONFIGURED) {
     const belongsToCompany = documento.entryType === 'income'
-      ? documento.nifEmitente === CRM_COMPANY_NIF
-      : documento.nifAdquirente === CRM_COMPANY_NIF;
+      ? documento.nifEmitente === CRM_COMPANY_NIF_CONFIGURED
+      : documento.nifAdquirente === CRM_COMPANY_NIF_CONFIGURED;
     if (!belongsToCompany) errors.push('A fatura nao pertence ao NIF configurado para a empresa.');
   }
   return errors;
@@ -3148,7 +3233,7 @@ app.post('/api/mobile/login', requestRateLimit({ windowMs: 15 * 60 * 1000, max: 
 });
 
 app.get('/api/mobile/config', requireMobileDevice, (req, res) => {
-  res.json({ success: true, companyNif: CRM_COMPANY_NIF, device: req.mobileDevice.name });
+  res.json({ success: true, companyNif: CRM_COMPANY_NIF_CONFIGURED, device: req.mobileDevice.name });
 });
 
 app.get('/api/mobile/documents', requireMobileDevice, async (req, res) => {
@@ -3219,7 +3304,7 @@ app.post('/api/importacao-fiscal/receber', async (req, res) => {
 
     const salaryOnly = text(req.body?.expenseMode, 80).toUpperCase().replace('SALARIO', 'SALÁRIO') === 'SALÁRIO';
     const documento = QR_FISCAL.interpretar(rawQr);
-    const erros = QR_FISCAL.validar(documento, salaryOnly ? '' : CRM_COMPANY_NIF);
+    const erros = QR_FISCAL.validar(documento, salaryOnly ? '' : CRM_COMPANY_NIF_CONFIGURED);
     if (erros.length) return res.status(400).json({ success: false, message: erros.join(' ') });
     if (salaryOnly) {
       documento.salaryOnly = true;
@@ -4191,13 +4276,102 @@ async function fiscalQuarterReport(period) {
   return { period: String(period).toUpperCase(), summary, blockers, readyToClose: blockers.length === 0 };
 }
 
+function fiscalDeclarationPayload(period, body = {}, report = null, existing = {}) {
+  const reference = fiscalQuarterReference(period);
+  if (!reference) throw new Error('Período inválido. Utilize AAAA-Q1 até AAAA-Q4.');
+  const rawOfficialValue = body.officialValue ?? body.saldo ?? body.valorPago;
+  const normalizedOfficialValue = typeof rawOfficialValue === 'string' ? rawOfficialValue.replace(',', '.') : rawOfficialValue;
+  const officialValue = money(normalizedOfficialValue);
+  if (rawOfficialValue === '' || rawOfficialValue === null || rawOfficialValue === undefined || !Number.isFinite(Number(normalizedOfficialValue)) || Number(normalizedOfficialValue) < 0) {
+    throw new Error('Indique o valor oficial da declaração de IVA.');
+  }
+  const deliveredAt = text(body.deliveredAt || body.entregueEm, 30);
+  const paidAt = text(body.paidAt || body.pagoEm, 30);
+  const validDate = value => value && !Number.isNaN(new Date(`${value}T12:00:00`).getTime());
+  if (!validDate(deliveredAt)) throw new Error('Indique a data em que a declaração foi entregue.');
+  if (paidAt && !validDate(paidAt)) throw new Error('A data de pagamento é inválida.');
+
+  const estimatedValue = signedMoney(report?.summary?.saldo);
+  const payload = {
+    ...existing,
+    ano: reference.getFullYear(),
+    trimestre: Math.floor(reference.getMonth() / 3) + 1,
+    periodo: String(period).toUpperCase(),
+    saldo: officialValue,
+    valorDeclarado: officialValue,
+    entregueEm: deliveredAt,
+    pagoEm: paidAt || '',
+    valorPago: paidAt ? officialValue : null,
+    status: paidAt ? 'pago' : 'entregue',
+    referencia: text(body.reference || body.referencia, 160) || 'Declaração periódica de IVA',
+    notas: text(body.notes || body.notas, 1000),
+    estimativaCrmNoRegisto: estimatedValue,
+    diferencaDaEstimativa: signedMoney(officialValue - estimatedValue)
+  };
+
+  for (const field of ['ivaVendas', 'ivaComprasDedutivel']) {
+    const raw = body[field];
+    if (raw !== undefined && raw !== null && raw !== '') payload[field] = money(raw);
+  }
+  return payload;
+}
+
+async function resolveFiscalNotifications(period, now) {
+  const snapshot = await db.collection('crm_notifications').get();
+  await Promise.all(snapshot.docs
+    .filter(doc => doc.data()?.type === 'fiscal_deadline' && doc.data()?.period === period && !doc.data()?.resolved)
+    .map(doc => doc.ref
+      ? doc.ref.set({ resolved: true, resolvedAt: now, updatedAt: now }, { merge: true })
+      : db.collection('crm_notifications').doc(doc.id).set({ resolved: true, resolvedAt: now, updatedAt: now }, { merge: true })));
+}
+
 app.get('/api/fiscal/quarters/:period', requireCrmPermission('fiscal.read'), async (req, res) => {
   try {
     const report = await fiscalQuarterReport(req.params.period);
-    const closure = await db.collection('fiscal_closures').doc(report.period).get();
-    res.json({ success: true, report: sanitizeForResponse(report), closure: closure.exists ? sanitizeForResponse(closure.data()) : null });
+    const [closure, declaration] = await Promise.all([
+      db.collection('fiscal_closures').doc(report.period).get(),
+      fiscalDeclaration(report.period)
+    ]);
+    res.json({
+      success: true,
+      report: sanitizeForResponse(report),
+      declaration: declaration ? sanitizeForResponse(declaration) : null,
+      closure: closure.exists ? sanitizeForResponse(closure.data()) : null
+    });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+app.post('/api/fiscal/quarters/:period/declaration', requireCrmPermission('fiscal.close'), async (req, res) => {
+  try {
+    const report = await fiscalQuarterReport(req.params.period);
+    const recordId = fiscalDeclarationEventId(report.period);
+    const recordRef = db.collection('events').doc(recordId);
+    const existingSnapshot = await recordRef.get();
+    const existingEvent = existingSnapshot.exists ? existingSnapshot.data() : null;
+    const now = new Date().toISOString();
+    const payload = fiscalDeclarationPayload(report.period, req.body || {}, report, existingEvent?.payload || {});
+    const event = {
+      schema: 'iva_declaracao', payload, pageId: 'dashboard', deleted: false,
+      created_at: existingEvent?.created_at || now, timestamp: now, updated_at: now
+    };
+    await recordRef.set(event);
+    if (payload.status === 'pago') await resolveFiscalNotifications(report.period, now);
+    await recordAudit(req, existingSnapshot.exists ? 'fiscal.declaration.update' : 'fiscal.declaration.create', {
+      entityType: 'iva_declaracao', entityId: recordId, before: existingEvent, after: event
+    });
+    res.status(existingSnapshot.exists ? 200 : 201).json({
+      success: true,
+      declaration: sanitizeForResponse({ id: recordId, ...payload }),
+      comparison: {
+        estimatedValue: signedMoney(report.summary.saldo),
+        officialValue: payload.saldo,
+        difference: payload.diferencaDaEstimativa
+      }
+    });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message || 'Não foi possível registar a declaração de IVA.' });
   }
 });
 
