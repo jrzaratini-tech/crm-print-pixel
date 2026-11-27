@@ -935,6 +935,45 @@ async function moloniDocuments() {
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 }
 
+function moloniFiscalEvents(documents = [], events = []) {
+  const ordersByNumber = new Map(events
+    .filter(event => event.schema === 'pedido' && event.payload?.numero)
+    .map(event => [String(event.payload.numero).trim(), event]));
+
+  return documents
+    .filter(document => ['invoice', 'invoice_receipt'].includes(document.type)
+      && !['error', 'cancelled', 'canceled', 'void'].includes(String(document.state || '').toLowerCase()))
+    .map(document => {
+      const order = ordersByNumber.get(String(document.orderNumber || '').trim());
+      if (!order) return null;
+      const orderPayload = order.payload || {};
+      const orderTotal = Number(orderPayload.total || orderPayload.valorTotal || 0);
+      const documentTotal = Number(document.value || orderTotal || 0);
+      const proportion = orderTotal > 0 ? Math.min(1, documentTotal / orderTotal) : 1;
+      const iva = money(Number(orderPayload.iva || orderPayload.valorIVA || 0) * proportion);
+      const identifier = document.moloniDocumentId || document.id;
+      return {
+        id: `moloni-fiscal-${identifier}`,
+        schema: 'fatura_venda',
+        created_at: document.createdAt,
+        timestamp: document.updatedAt || document.createdAt,
+        deleted: false,
+        payload: {
+          dataFatura: document.issueDate || String(document.createdAt || '').slice(0, 10),
+          numeroFatura: document.number || `MOLONI-${identifier}`,
+          tipoDocumento: document.type === 'invoice_receipt' ? 'Fatura-recibo' : 'Fatura',
+          subtotal: money(Math.max(0, documentTotal - iva)),
+          iva,
+          total: money(documentTotal),
+          origemLancamento: 'moloni_documento_emitido',
+          pedidoId: order.id,
+          numeroPedido: orderPayload.numero
+        }
+      };
+    })
+    .filter(Boolean);
+}
+
 function moloniPublicStatus(config = {}) {
   let connected = false;
   let connectionError = config.connectionError || '';
@@ -4265,7 +4304,9 @@ async function fiscalQuarterReport(period) {
   if (!reference) throw new Error('Período inválido. Utilize AAAA-Q1 até AAAA-Q4.');
   const snapshot = await db.collection('events').get();
   const events = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-  const summary = require('./core/financeiro.js').resumoIvaTrimestral(events, reference, {
+  const documents = await moloniDocuments();
+  const fiscalEvents = moloniFiscalEvents(documents, events);
+  const summary = FINANCEIRO.resumoIvaTrimestral([...events, ...fiscalEvents], reference, {
     nifEmpresa: CRM_COMPANY_NIF,
     validarNifDesde: new Date('2026-07-01T00:00:00.000Z')
   });

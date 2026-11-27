@@ -680,9 +680,17 @@ test('prepara dossier fiscal e exige validação nominal antes do fecho trimestr
     schema: 'fatura_venda', created_at: '2031-02-10T12:00:00.000Z', deleted: false,
     payload: { dataFatura: '2031-02-10', numeroFatura: 'FT 2031/1', subtotal: 1000, iva: 230, total: 1230 }
   });
+  await db.collection('events').doc('fiscal-order-2031-q1').set({
+    schema: 'pedido', created_at: '2031-03-01T12:00:00.000Z', deleted: false,
+    payload: { numero: 'PED-IVA-2031', total: 535, iva: 100 }
+  });
+  await db.collection('moloni_documents').doc('fiscal-moloni-2031-q1').set({
+    type: 'invoice', state: 'closed', orderNumber: 'PED-IVA-2031', number: 'FT 2031/2',
+    value: 535, issueDate: '2031-03-01', createdAt: '2031-03-01T12:00:00.000Z'
+  });
   const preview = await request('/api/fiscal/quarters/2031-Q1');
   assert.equal(preview.response.status, 200);
-  assert.equal(preview.body.report.summary.ivaVendas, 230);
+  assert.equal(preview.body.report.summary.ivaVendas, 330);
   assert.equal(preview.body.report.readyToClose, true);
 
   const declared = await post('/api/fiscal/quarters/2031-Q1/declaration', {
@@ -691,8 +699,8 @@ test('prepara dossier fiscal e exige validação nominal antes do fecho trimestr
   assert.equal(declared.response.status, 201);
   assert.equal(declared.body.declaration.saldo, 255.02);
   assert.equal(declared.body.declaration.status, 'pago');
-  assert.equal(declared.body.comparison.estimatedValue, 230);
-  assert.equal(declared.body.comparison.difference, 25.02);
+  assert.equal(declared.body.comparison.estimatedValue, 330);
+  assert.equal(declared.body.comparison.difference, -74.98);
 
   const previewWithDeclaration = await request('/api/fiscal/quarters/2031-Q1');
   assert.equal(previewWithDeclaration.body.declaration.saldo, 255.02);
