@@ -253,7 +253,10 @@
     const order = assignment.order;
     const products = assignment.product ? [assignment.product] : order.produtos;
     const operation = operationalInfo(assignment);
-    const workLocked = paid || isOrderClosed(assignment) || isOrderCancelled(assignment);
+    // Um pedido pode ser encerrado no CRM antes de o colaborador registar as
+    // etapas que executou. Nesse caso, mantenha as etapas pendentes editaveis;
+    // apenas entrega, cancelamento ou pagamento tornam o trabalho imutavel.
+    const workLocked = paid || isOrderDelivered(assignment) || isOrderCancelled(assignment);
     $('orderDetail').innerHTML = `
       <h2>${escapeHtml(order.numero)} - ${escapeHtml(order.cliente)}</h2>
       <p>${escapeHtml(order.empresa)}</p>
