@@ -34,6 +34,7 @@ const PAGE_PERMISSIONS = Object.freeze({
   'ordemproducao.html': 'production.read',
   'despesas.html': 'finance.read',
   'novadespesa.html': 'finance.write',
+  'despesas-recorrentes.html': 'finance.write',
   'classificar-despesas.html': 'finance.write',
   'areceber.html': 'finance.read',
   'financas.html': 'finance.read',

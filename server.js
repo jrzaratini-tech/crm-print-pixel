@@ -21,6 +21,7 @@ const SCHEDULING = require('./core/scheduling.js');
 const BACKUP_SERVICE = require('./core/backup-service.js');
 const { generateDraftPdf } = require('./core/draft-pdf.js');
 const AI_ACTIONS = require('./core/ai-actions.js');
+const RECURRING_EXPENSES = require('./core/recurring-expenses.js');
 const {
   MoloniClient,
   buildDocumentPreview,
@@ -4570,7 +4571,7 @@ function databaseSchemaPermission(schema, write = false) {
   if (normalized === 'all') return 'management.read';
   if (['pedido', 'cliente'].includes(normalized)) return write ? 'orders.write' : 'orders.read';
   if (['orcamento'].includes(normalized)) return write ? 'quotes.write' : 'quotes.read';
-  if (['despesa', 'venda', 'pagamento', 'config_equilibrio'].includes(normalized)) return write ? 'finance.write' : 'finance.read';
+  if (['despesa', 'despesa_recorrente', 'venda', 'pagamento', 'config_equilibrio'].includes(normalized)) return write ? 'finance.write' : 'finance.read';
   if (['documento_fiscal', 'fatura', 'importacao_fiscal'].includes(normalized)) return write ? 'fiscal.write' : 'fiscal.read';
   if (['material', 'produto', 'fornecedor'].includes(normalized)) return write ? 'catalog.write' : 'catalog.read';
   return write ? 'system.manage' : 'management.read';
@@ -4588,7 +4589,7 @@ function apiPermissionForRequest(req) {
   if (pathName.startsWith('/stripe/')) return write ? 'finance.write' : 'finance.read';
   if (pathName.startsWith('/production/')) return write ? 'production.write' : 'production.read';
   if (pathName.startsWith('/products') || pathName.startsWith('/suppliers') || pathName.startsWith('/recipes') || pathName.startsWith('/external-mappings')) return write ? 'catalog.write' : 'catalog.read';
-  if (pathName.startsWith('/expenses') || pathName.startsWith('/sales/') || pathName.startsWith('/sellers')) return write ? 'finance.write' : 'finance.read';
+  if (pathName.startsWith('/expenses') || pathName.startsWith('/recurring-expenses') || pathName.startsWith('/sales/') || pathName.startsWith('/sellers')) return write ? 'finance.write' : 'finance.read';
   if (pathName.startsWith('/management/')) return 'management.read';
   if (pathName.startsWith('/learning/')) return write ? 'system.manage' : 'management.read';
   if (pathName.startsWith('/mobile/inbox') || pathName.startsWith('/importacao-fiscal') || pathName.startsWith('/upload/')) return write ? 'fiscal.write' : 'fiscal.read';
@@ -8247,6 +8248,156 @@ app.get('/api/importacao-fiscal/check', async (req, res) => {
   }
 });
 
+async function materializeRecurringExpenses(referenceDate = new Date()) {
+  const snapshot = await db.collection('events').get();
+  const today = RECURRING_EXPENSES.localDateParts(referenceDate);
+  const created = [];
+
+  for (const doc of snapshot.docs) {
+    const record = doc.data();
+    if (record.deleted || record.schema !== 'despesa_recorrente') continue;
+    const recurring = record.payload || {};
+    if (!RECURRING_EXPENSES.shouldMaterialize(recurring, referenceDate)) continue;
+
+    const expenseId = RECURRING_EXPENSES.occurrenceId(doc.id, today.monthKey);
+    const expenseRef = db.collection('events').doc(expenseId);
+    const existingExpense = await expenseRef.get();
+    if (existingExpense.exists) continue;
+
+    const dueDate = RECURRING_EXPENSES.dueDateForMonth(recurring, today.year, today.month);
+    const now = new Date().toISOString();
+    const expenseEvent = ENTITY_LINKS.normalizeEvent(expenseId, {
+      schema: 'despesa',
+      payload: RECURRING_EXPENSES.expensePayload(doc.id, recurring, dueDate, today.monthKey),
+      pageId: 'despesas_recorrentes',
+      timestamp: now,
+      created_at: now,
+      updated_at: now,
+      deleted: false
+    });
+    await expenseRef.set(expenseEvent);
+    await db.collection('events').doc(doc.id).set({
+      ...record,
+      payload: { ...recurring, lastGeneratedMonth: today.monthKey, lastGeneratedExpenseId: expenseId },
+      updated_at: now
+    }, { merge: true });
+    created.push({ id: expenseId, recurringExpenseId: doc.id, dueDate });
+  }
+  return created;
+}
+
+async function recurringExpenseRecord(id) {
+  const snapshot = await db.collection('events').doc(id).get();
+  if (!snapshot.exists) return null;
+  const record = snapshot.data();
+  if (record.deleted || record.schema !== 'despesa_recorrente') return null;
+  return record;
+}
+
+app.get('/api/recurring-expenses', async (req, res) => {
+  try {
+    const generated = await materializeRecurringExpenses();
+    const snapshot = await db.collection('events').get();
+    const recurringExpenses = snapshot.docs
+      .map(doc => ({ id: doc.id, ...doc.data() }))
+      .filter(record => !record.deleted && record.schema === 'despesa_recorrente')
+      .map(record => ({ id: record.id, ...sanitizeForResponse(record.payload || {}), createdAt: record.created_at, updatedAt: record.updated_at }))
+      .sort((a, b) => a.dayOfMonth - b.dayOfMonth || a.description.localeCompare(b.description, 'pt'));
+    res.json({ success: true, recurringExpenses, generated });
+  } catch (error) {
+    console.error('Erro ao listar despesas recorrentes:', error);
+    res.status(500).json({ success: false, message: 'Não foi possível carregar as despesas recorrentes.' });
+  }
+});
+
+app.post('/api/recurring-expenses', async (req, res) => {
+  try {
+    const recurring = RECURRING_EXPENSES.normalizeRecurringInput(req.body || {});
+    const errors = RECURRING_EXPENSES.validateRecurring(recurring);
+    if (errors.length) return res.status(400).json({ success: false, message: errors[0], errors });
+    if (containsUnsafeMarkup(recurring)) return res.status(400).json({ success: false, message: 'Conteúdo potencialmente inseguro não é permitido.' });
+
+    const id = `rec_${crypto.randomUUID().replace(/-/g, '')}`;
+    const now = new Date().toISOString();
+    const event = { schema: 'despesa_recorrente', payload: recurring, pageId: 'despesas_recorrentes', timestamp: now, created_at: now, updated_at: now, deleted: false };
+    await db.collection('events').doc(id).set(event);
+    await recordAudit(req, 'recurring_expense.created', { entityType: 'despesa_recorrente', entityId: id, before: null, after: event });
+    const generated = await materializeRecurringExpenses();
+    res.status(201).json({ success: true, id, recurringExpense: { id, ...recurring }, generated });
+  } catch (error) {
+    console.error('Erro ao criar despesa recorrente:', error);
+    res.status(500).json({ success: false, message: 'Não foi possível criar a despesa recorrente.' });
+  }
+});
+
+app.put('/api/recurring-expenses/:id', async (req, res) => {
+  try {
+    if (!isSafeIdentifier(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido.' });
+    const existing = await recurringExpenseRecord(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, message: 'Despesa recorrente não encontrada.' });
+    const recurring = RECURRING_EXPENSES.normalizeRecurringInput(req.body || {}, existing.payload || {});
+    const errors = RECURRING_EXPENSES.validateRecurring(recurring);
+    if (errors.length) return res.status(400).json({ success: false, message: errors[0], errors });
+    if (containsUnsafeMarkup(recurring)) return res.status(400).json({ success: false, message: 'Conteúdo potencialmente inseguro não é permitido.' });
+    const now = new Date().toISOString();
+    const updated = { ...existing, payload: recurring, timestamp: now, updated_at: now, deleted: false };
+    await db.collection('events').doc(req.params.id).set(updated, { merge: true });
+    await recordAudit(req, 'recurring_expense.updated', { entityType: 'despesa_recorrente', entityId: req.params.id, before: existing, after: updated });
+    const generated = await materializeRecurringExpenses();
+    res.json({ success: true, recurringExpense: { id: req.params.id, ...recurring }, generated });
+  } catch (error) {
+    console.error('Erro ao atualizar despesa recorrente:', error);
+    res.status(500).json({ success: false, message: 'Não foi possível atualizar a despesa recorrente.' });
+  }
+});
+
+app.post('/api/recurring-expenses/:id/toggle', async (req, res) => {
+  try {
+    if (!isSafeIdentifier(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido.' });
+    const existing = await recurringExpenseRecord(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, message: 'Despesa recorrente não encontrada.' });
+    const active = req.body?.active === true;
+    const now = new Date().toISOString();
+    const payload = { ...(existing.payload || {}), active };
+    await db.collection('events').doc(req.params.id).set({ ...existing, payload, timestamp: now, updated_at: now }, { merge: true });
+    await recordAudit(req, active ? 'recurring_expense.activated' : 'recurring_expense.paused', { entityType: 'despesa_recorrente', entityId: req.params.id, before: existing, after: { ...existing, payload } });
+    if (active) await materializeRecurringExpenses();
+    res.json({ success: true, active });
+  } catch (error) {
+    console.error('Erro ao alterar despesa recorrente:', error);
+    res.status(500).json({ success: false, message: 'Não foi possível alterar a despesa recorrente.' });
+  }
+});
+
+app.delete('/api/recurring-expenses/:id', async (req, res) => {
+  try {
+    if (!isSafeIdentifier(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido.' });
+    const existing = await recurringExpenseRecord(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, message: 'Despesa recorrente não encontrada.' });
+    await db.collection('events').doc(req.params.id).delete();
+    await recordAudit(req, 'recurring_expense.deleted', { entityType: 'despesa_recorrente', entityId: req.params.id, before: existing, after: null });
+    res.json({ success: true, id: req.params.id });
+  } catch (error) {
+    console.error('Erro ao excluir despesa recorrente:', error);
+    res.status(500).json({ success: false, message: 'Não foi possível excluir a despesa recorrente.' });
+  }
+});
+
+app.post('/api/recurring-expenses/materialize', async (req, res) => {
+  try {
+    const generated = await materializeRecurringExpenses();
+    res.json({ success: true, generated });
+  } catch (error) {
+    console.error('Erro ao gerar despesas recorrentes:', error);
+    res.status(500).json({ success: false, message: 'Não foi possível gerar as despesas do mês.' });
+  }
+});
+
+const recurringExpenseTimer = setInterval(() => {
+  materializeRecurringExpenses().catch(error => console.error('Erro no agendador de despesas recorrentes:', error.message));
+}, 15 * 60 * 1000);
+recurringExpenseTimer.unref?.();
+
 app.post('/api/database/commit', async (req, res) => {
   try {
     const { schema, payload, pageId, id } = req.body || {};
@@ -8320,6 +8471,7 @@ app.post('/api/database/query', async (req, res) => {
       return res.status(400).json({ error: 'Filtros inválidos.' });
     }
 
+    if (schema === 'despesa' || schema === 'all') await materializeRecurringExpenses();
     const limit = normalizeLimit(req.body && req.body.limit);
     const snapshot = await db.collection('events').get();
     const events = [];
@@ -8520,7 +8672,8 @@ if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`CRM PRINT PIXEL ONLINE - PORTA ${PORT}`);
     startMoloniConnectionMaintenance();
+    materializeRecurringExpenses().catch(error => console.error('Erro ao iniciar despesas recorrentes:', error.message));
   });
 }
 
-module.exports = { app, containsUnsafeMarkup, sanitizeForResponse, matchesFilters, normalizeLimit };
+module.exports = { app, containsUnsafeMarkup, sanitizeForResponse, matchesFilters, normalizeLimit, materializeRecurringExpenses };

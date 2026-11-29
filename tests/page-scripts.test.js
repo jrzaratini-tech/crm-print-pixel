@@ -8,7 +8,7 @@ function inlineScripts(file) {
 }
 
 test('JavaScript embutido dos novos painéis possui sintaxe válida', () => {
-  const files = ['pages/integracoes.html', 'pages/fecho-fiscal.html', 'pages/aprendizagem.html'];
+  const files = ['pages/integracoes.html', 'pages/fecho-fiscal.html', 'pages/aprendizagem.html', 'pages/despesas-recorrentes.html'];
   files.forEach(file => {
     const scripts = inlineScripts(file);
     assert.ok(scripts.length > 0, `${file} deve possuir script embutido`);

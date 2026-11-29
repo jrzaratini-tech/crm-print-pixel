@@ -2179,3 +2179,38 @@ test('neutraliza HTML perigoso que ja exista no banco', async () => {
   assert.equal(result.response.status, 200);
   assert.equal(result.body.events[0].payload.cliente, '&lt;img src=x onerror=alert(1)&gt;');
 });
+
+test('despesa recorrente gera uma única conta a pagar no mês do vencimento', async () => {
+  const page = await request('/pages/despesas-recorrentes.html');
+  assert.equal(page.response.status, 200);
+  assert.match(page.body, /Despesas Recorrentes/);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date()).reduce((result, part) => {
+    if (part.type !== 'literal') result[part.type] = part.value;
+    return result;
+  }, {});
+  const month = `${parts.year}-${parts.month}`;
+  const created = await post('/api/recurring-expenses', {
+    description: 'Teste mensal automático',
+    expenseType: 'company',
+    supplier: 'Fornecedor recorrente',
+    hasTaxpayer: false,
+    category: 'OUTROS',
+    amount: 123.45,
+    dayOfMonth: Number(parts.day),
+    startMonth: month,
+    paymentMethod: 'transferencia',
+    active: true
+  });
+  assert.equal(created.response.status, 201);
+  assert.equal(created.body.generated.length, 1);
+
+  await post('/api/database/query', { schema: 'despesa', filters: {} });
+  const expenses = await post('/api/database/query', { schema: 'despesa', filters: {} });
+  const generated = expenses.body.events.filter(event => event.payload?.recurringExpenseId === created.body.id);
+  assert.equal(generated.length, 1);
+  assert.equal(generated[0].payload.statusPagamento, 'pendente');
+  assert.equal(generated[0].payload.valorTotal, 123.45);
+  assert.equal(generated[0].payload.recurringMonth, month);
+});

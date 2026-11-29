@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <script src="../core/security.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Despesas Recorrentes - PrintPixel</title>
+  <style>
+    :root { --primary:#1e3a8a; --accent:#2563eb; --danger:#dc2626; --ok:#059669; --muted:#64748b; --line:#e2e8f0; --bg:#f8fafc; }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:24px; background:var(--bg); color:#0f172a; font:15px/1.5 "Segoe UI",system-ui,sans-serif; }
+    .wrap { max-width:1180px; margin:auto; }
+    .hero { display:flex; justify-content:space-between; gap:20px; align-items:center; padding:26px; border-radius:18px; color:#fff; background:linear-gradient(135deg,#172554,#1d4ed8); box-shadow:0 16px 40px rgba(30,58,138,.18); }
+    .hero h1 { margin:0 0 6px; font-size:28px; }
+    .hero p { margin:0; opacity:.9; }
+    button,.button { border:0; border-radius:10px; padding:11px 16px; cursor:pointer; font-weight:700; font:inherit; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
+    .button { background:#fff; color:var(--primary); }
+    .grid { display:grid; grid-template-columns:minmax(320px,430px) 1fr; gap:22px; margin-top:22px; align-items:start; }
+    .panel { background:#fff; border:1px solid var(--line); border-radius:16px; padding:22px; box-shadow:0 8px 24px rgba(15,23,42,.05); }
+    .panel h2 { margin:0 0 6px; font-size:20px; }
+    .subtitle { color:var(--muted); margin:0 0 20px; }
+    .fields { display:grid; grid-template-columns:1fr 1fr; gap:15px; }
+    .field { display:flex; flex-direction:column; gap:7px; }
+    .field.full { grid-column:1/-1; }
+    label { font-weight:700; font-size:13px; color:#334155; }
+    input,select,textarea { width:100%; border:1px solid #cbd5e1; border-radius:9px; padding:11px 12px; font:inherit; background:#fff; }
+    input:focus,select:focus,textarea:focus { outline:3px solid rgba(37,99,235,.12); border-color:var(--accent); }
+    textarea { resize:vertical; min-height:80px; }
+    .check { display:flex; align-items:center; gap:9px; padding:11px 12px; background:#f8fafc; border:1px solid var(--line); border-radius:9px; }
+    .check input { width:auto; }
+    .actions { display:flex; gap:10px; margin-top:18px; }
+    .save { flex:1; background:var(--accent); color:#fff; }
+    .cancel { background:#e2e8f0; color:#334155; display:none; }
+    .notice { margin:0 0 18px; padding:12px 14px; border-radius:10px; background:#eff6ff; color:#1e40af; }
+    .list { display:grid; gap:13px; }
+    .card { border:1px solid var(--line); border-left:5px solid var(--accent); border-radius:12px; padding:16px; background:#fff; }
+    .card.paused { border-left-color:#94a3b8; opacity:.78; }
+    .card-head { display:flex; justify-content:space-between; gap:12px; align-items:start; }
+    .card h3 { margin:0 0 4px; font-size:17px; }
+    .meta { color:var(--muted); font-size:13px; }
+    .amount { font-size:20px; font-weight:800; color:var(--primary); white-space:nowrap; }
+    .badges { display:flex; gap:7px; flex-wrap:wrap; margin:12px 0; }
+    .badge { padding:4px 9px; border-radius:999px; font-size:12px; font-weight:800; background:#dbeafe; color:#1e40af; }
+    .badge.salary { background:#fef3c7; color:#92400e; }
+    .badge.paused { background:#e2e8f0; color:#475569; }
+    .card-actions { display:flex; gap:8px; flex-wrap:wrap; }
+    .card-actions button { padding:8px 11px; background:#eef2ff; color:#3730a3; }
+    .card-actions .toggle { background:#ecfdf5; color:#047857; }
+    .card-actions .delete { background:#fef2f2; color:#b91c1c; }
+    .empty { text-align:center; color:var(--muted); padding:42px 15px; border:2px dashed var(--line); border-radius:12px; }
+    .message { position:fixed; right:20px; bottom:20px; max-width:380px; padding:13px 17px; border-radius:10px; color:#fff; background:#0f172a; box-shadow:0 12px 30px rgba(0,0,0,.2); z-index:10; }
+    .message.error { background:var(--danger); }
+    .message.success { background:var(--ok); }
+    [hidden] { display:none !important; }
+    @media(max-width:850px){ body{padding:14px}.hero{align-items:flex-start;flex-direction:column}.grid{grid-template-columns:1fr}.fields{grid-template-columns:1fr}.field.full{grid-column:auto} }
+  </style>
+</head>
+<body data-page-id="despesas_recorrentes" data-page-type="WRITE">
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <h1>Despesas Recorrentes</h1>
+        <p>Cadastre uma vez. No dia escolhido, a despesa entra automaticamente como pendente em A Pagar.</p>
+      </div>
+      <a class="button" href="despesas.html">Ver despesas e A Pagar</a>
+    </section>
+
+    <div class="grid">
+      <section class="panel">
+        <h2 id="formTitle">Nova recorrência mensal</h2>
+        <p class="subtitle">O lançamento mensal nunca será duplicado.</p>
+        <div class="notice">Se o dia escolhido não existir no mês (por exemplo, dia 31 em fevereiro), será usado o último dia desse mês.</div>
+        <form id="recurringForm">
+          <input id="recordId" type="hidden">
+          <div class="fields">
+            <div class="field full">
+              <label for="description">Descrição *</label>
+              <input id="description" maxlength="180" required placeholder="Ex.: Renda da loja, salário da Greice">
+            </div>
+            <div class="field">
+              <label for="expenseType">Tipo *</label>
+              <select id="expenseType">
+                <option value="company">Despesa da empresa</option>
+                <option value="salary">Salário</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="amount">Valor mensal (€) *</label>
+              <input id="amount" type="number" min="0.01" step="0.01" required placeholder="0,00">
+            </div>
+            <div class="field">
+              <label for="dayOfMonth">Dia do vencimento *</label>
+              <input id="dayOfMonth" type="number" min="1" max="31" required value="1">
+            </div>
+            <div class="field">
+              <label for="startMonth">Começar no mês *</label>
+              <input id="startMonth" type="month" required>
+            </div>
+            <div class="field">
+              <label for="endMonth">Terminar no mês</label>
+              <input id="endMonth" type="month">
+            </div>
+            <div class="field company-field">
+              <label for="category">Categoria</label>
+              <select id="category">
+                <option>ARRENDAMENTO</option><option>CONTABILIDADE</option><option>ENERGIA</option><option>IMPOSTOS</option>
+                <option>MANUTENÇÃO</option><option>TELEFONE/INTERNET</option><option>TRANSPORTE</option><option selected>OUTROS</option>
+              </select>
+            </div>
+            <div class="field full">
+              <label for="supplier">Nome / fornecedor</label>
+              <input id="supplier" maxlength="160" placeholder="Opcional">
+            </div>
+            <div class="field full company-field">
+              <label class="check"><input id="hasTaxpayer" type="checkbox"> Esta despesa tem contribuinte / NIF</label>
+            </div>
+            <div class="field full company-field" id="taxpayerField" hidden>
+              <label for="taxpayerNumber">Contribuinte / NIF *</label>
+              <input id="taxpayerNumber" maxlength="30" inputmode="numeric" placeholder="Número de contribuinte">
+            </div>
+            <div class="field full">
+              <label for="paymentMethod">Forma de pagamento prevista</label>
+              <select id="paymentMethod"><option value="transferencia">Transferência</option><option value="debito_direto">Débito direto</option><option value="dinheiro">Dinheiro</option><option value="outro">Outro</option></select>
+            </div>
+            <div class="field full">
+              <label for="notes">Observações</label>
+              <textarea id="notes" maxlength="1000"></textarea>
+            </div>
+          </div>
+          <div class="actions">
+            <button class="cancel" id="cancelEdit" type="button">Cancelar edição</button>
+            <button class="save" id="saveButton" type="submit">Guardar recorrência</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel">
+        <h2>Recorrências cadastradas</h2>
+        <p class="subtitle">Pode editar, pausar ou reativar quando quiser.</p>
+        <div id="recurringList" class="list"><div class="empty">Carregando...</div></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const form = document.getElementById('recurringForm');
+    const list = document.getElementById('recurringList');
+    const expenseType = document.getElementById('expenseType');
+    const hasTaxpayer = document.getElementById('hasTaxpayer');
+    const taxpayerField = document.getElementById('taxpayerField');
+    const cancelEdit = document.getElementById('cancelEdit');
+    let records = [];
+
+    const euro = value => new Intl.NumberFormat('pt-PT', { style:'currency', currency:'EUR' }).format(Number(value) || 0);
+    const esc = value => String(value ?? '').replace(/[&<>'"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]));
+    const currentMonth = () => {
+      const date = new Date();
+      return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`;
+    };
+
+    function message(text, type = 'success') {
+      document.querySelector('.message')?.remove();
+      const element = document.createElement('div');
+      element.className = `message ${type}`;
+      element.textContent = text;
+      document.body.append(element);
+      setTimeout(() => element.remove(), 3500);
+    }
+
+    function updateConditionalFields() {
+      const salary = expenseType.value === 'salary';
+      document.querySelectorAll('.company-field').forEach(element => element.hidden = salary);
+      taxpayerField.hidden = salary || !hasTaxpayer.checked;
+      document.getElementById('taxpayerNumber').required = !salary && hasTaxpayer.checked;
+      document.getElementById('supplier').placeholder = salary ? 'Nome do colaborador (opcional)' : 'Fornecedor (opcional)';
+    }
+
+    function payload() {
+      const current = records.find(record => record.id === document.getElementById('recordId').value);
+      return {
+        description: document.getElementById('description').value.trim(),
+        expenseType: expenseType.value,
+        supplier: document.getElementById('supplier').value.trim(),
+        hasTaxpayer: expenseType.value === 'company' && hasTaxpayer.checked,
+        taxpayerNumber: document.getElementById('taxpayerNumber').value.trim(),
+        category: expenseType.value === 'salary' ? 'SALÁRIO' : document.getElementById('category').value,
+        amount: Number(document.getElementById('amount').value),
+        dayOfMonth: Number(document.getElementById('dayOfMonth').value),
+        startMonth: document.getElementById('startMonth').value,
+        endMonth: document.getElementById('endMonth').value,
+        paymentMethod: document.getElementById('paymentMethod').value,
+        notes: document.getElementById('notes').value.trim(),
+        active: current ? current.active !== false : true
+      };
+    }
+
+    async function api(url, options = {}) {
+      const response = await fetch(url, { headers:{'Content-Type':'application/json'}, ...options });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || 'Não foi possível concluir a operação.');
+      return result;
+    }
+
+    async function load() {
+      try {
+        const result = await api('/api/recurring-expenses');
+        records = result.recurringExpenses || [];
+        render();
+      } catch (error) {
+        list.innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+      }
+    }
+
+    function render() {
+      if (!records.length) {
+        list.innerHTML = '<div class="empty">Ainda não existem despesas recorrentes.</div>';
+        return;
+      }
+      list.innerHTML = records.map(item => `
+        <article class="card ${item.active === false ? 'paused' : ''}">
+          <div class="card-head"><div><h3>${esc(item.description)}</h3><div class="meta">${esc(item.supplier || 'Sem fornecedor informado')}</div></div><div class="amount">${euro(item.amount)}</div></div>
+          <div class="badges">
+            <span class="badge ${item.expenseType === 'salary' ? 'salary' : ''}">${item.expenseType === 'salary' ? 'Salário' : 'Empresa'}</span>
+            <span class="badge">Todo dia ${item.dayOfMonth}</span>
+            ${item.hasTaxpayer ? `<span class="badge">NIF ${esc(item.taxpayerNumber)}</span>` : '<span class="badge">Sem contribuinte</span>'}
+            ${item.active === false ? '<span class="badge paused">Pausada</span>' : ''}
+          </div>
+          <div class="meta" style="margin-bottom:12px">Desde ${esc(item.startMonth)}${item.endMonth ? ` até ${esc(item.endMonth)}` : ', sem data final'}${item.lastGeneratedMonth ? ` · último lançamento: ${esc(item.lastGeneratedMonth)}` : ''}</div>
+          <div class="card-actions">
+            <button type="button" onclick="editRecord('${item.id}')">Editar</button>
+            <button class="toggle" type="button" onclick="toggleRecord('${item.id}', ${item.active === false})">${item.active === false ? 'Reativar' : 'Pausar'}</button>
+            <button class="delete" type="button" onclick="deleteRecord('${item.id}')">Excluir</button>
+          </div>
+        </article>`).join('');
+    }
+
+    window.editRecord = id => {
+      const item = records.find(record => record.id === id);
+      if (!item) return;
+      document.getElementById('recordId').value = id;
+      ['description','supplier','taxpayerNumber','startMonth','endMonth','paymentMethod','notes'].forEach(field => document.getElementById(field).value = item[field] || '');
+      document.getElementById('amount').value = item.amount;
+      document.getElementById('dayOfMonth').value = item.dayOfMonth;
+      document.getElementById('category').value = item.category || 'OUTROS';
+      expenseType.value = item.expenseType || 'company';
+      hasTaxpayer.checked = item.hasTaxpayer === true;
+      document.getElementById('formTitle').textContent = 'Editar recorrência mensal';
+      document.getElementById('saveButton').textContent = 'Atualizar recorrência';
+      cancelEdit.style.display = 'inline-flex';
+      updateConditionalFields();
+      window.scrollTo({ top:0, behavior:'smooth' });
+    };
+
+    window.toggleRecord = async (id, active) => {
+      try {
+        await api(`/api/recurring-expenses/${encodeURIComponent(id)}/toggle`, { method:'POST', body:JSON.stringify({active}) });
+        message(active ? 'Recorrência reativada.' : 'Recorrência pausada.');
+        await load();
+      } catch (error) { message(error.message, 'error'); }
+    };
+
+    window.deleteRecord = async id => {
+      if (!confirm('Excluir definitivamente esta recorrência? As despesas mensais já criadas serão mantidas.')) return;
+      try {
+        await api(`/api/recurring-expenses/${encodeURIComponent(id)}`, { method:'DELETE' });
+        message('Recorrência excluída.');
+        resetForm();
+        await load();
+      } catch (error) { message(error.message, 'error'); }
+    };
+
+    function resetForm() {
+      form.reset();
+      document.getElementById('recordId').value = '';
+      document.getElementById('startMonth').value = currentMonth();
+      document.getElementById('dayOfMonth').value = '1';
+      document.getElementById('formTitle').textContent = 'Nova recorrência mensal';
+      document.getElementById('saveButton').textContent = 'Guardar recorrência';
+      cancelEdit.style.display = 'none';
+      updateConditionalFields();
+    }
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const id = document.getElementById('recordId').value;
+      const button = document.getElementById('saveButton');
+      button.disabled = true;
+      try {
+        const body = payload();
+        const result = await api(id ? `/api/recurring-expenses/${encodeURIComponent(id)}` : '/api/recurring-expenses', { method:id ? 'PUT' : 'POST', body:JSON.stringify(body) });
+        const generated = result.generated?.length || 0;
+        message(generated ? 'Recorrência guardada e despesa deste mês lançada em A Pagar.' : 'Recorrência guardada com sucesso.');
+        resetForm();
+        await load();
+      } catch (error) { message(error.message, 'error'); }
+      finally { button.disabled = false; }
+    });
+
+    expenseType.addEventListener('change', updateConditionalFields);
+    hasTaxpayer.addEventListener('change', updateConditionalFields);
+    cancelEdit.addEventListener('click', resetForm);
+    document.getElementById('startMonth').value = currentMonth();
+    updateConditionalFields();
+    load();
+  </script>
+</body>
+</html>

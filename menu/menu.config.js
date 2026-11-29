@@ -50,6 +50,16 @@
     },
 
     {
+        id: "nav_despesas_recorrentes",
+        name: "Despesas Recorrentes",
+        file: "pages/despesas-recorrentes.html",
+        type: "WRITE",
+        pos: 3.1,
+        hidden: false,
+        deleted: false
+    },
+
+    {
         id: "nav_classificar_despesas",
         name: "Despesas a Classificar",
         file: "pages/classificar-despesas.html",
