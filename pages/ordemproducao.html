@@ -2267,7 +2267,20 @@
                         workerName: item.workerName || 'Colaborador',
                         productName: 'Pagamento extra'
                     }));
-                return [...assignmentRows, ...extraRows]
+                const taskRows = productionTasks
+                    .filter(item => ['assigned', 'completed'].includes(item.status) && parseFloat(item.amount) > 0)
+                    .map(item => ({
+                        ...item,
+                        rowType: 'task',
+                        order: null,
+                        workerId: item.assignedWorkerId,
+                        workerName: item.assignedWorkerName || 'Colaborador',
+                        commissionValue: parseFloat(item.amount) || 0,
+                        done: item.status === 'completed',
+                        paid: item.paymentStatus === 'paid',
+                        productName: item.title || 'Tarefa avulsa'
+                    }));
+                return [...assignmentRows, ...extraRows, ...taskRows]
                     .sort((a, b) => new Date(b.paidAt || b.updatedAt || 0) - new Date(a.paidAt || a.updatedAt || 0));
             }
 
@@ -2297,13 +2310,14 @@
                     const order = item.order || {};
                     const progress = assignmentProgress(item);
                     const isExtra = item.rowType === 'extra';
+                    const isTask = item.rowType === 'task';
                     return `<div class="payment-row">
                         <div>
                             <strong>${escapeHtml(item.workerName)} - ${formatarMoedaPadrao(item.commissionValue)}</strong>
-                            <small>${isExtra ? `Pagamento extra - ${escapeHtml(item.description || '')}` : `${escapeHtml(order.numero || item.orderId)} - ${escapeHtml(order.cliente || 'Cliente nao encontrado')} - ${escapeHtml(item.productName || 'Servico geral')}`}</small>
-                            <small>${item.paid ? `Pago em ${escapeHtml(formatarDataPadrao(item.paidAt, true))} por ${escapeHtml(item.paidBy || 'responsavel')}` : isExtra ? 'Extra aguardando pagamento' : item.done ? 'Concluido e aguardando pagamento' : `Em andamento: ${progress.done}/${progress.total} etapas`}</small>
+                            <small>${isTask ? `Tarefa avulsa - ${escapeHtml(item.title || '')}` : isExtra ? `Pagamento extra - ${escapeHtml(item.description || '')}` : `${escapeHtml(order.numero || item.orderId)} - ${escapeHtml(order.cliente || 'Cliente nao encontrado')} - ${escapeHtml(item.productName || 'Servico geral')}`}</small>
+                            <small>${item.paid ? `Pago em ${escapeHtml(formatarDataPadrao(item.paidAt, true))} por ${escapeHtml(item.paidBy || 'responsavel')}` : isTask ? item.done ? 'Concluida e lancada em A Pagar' : 'Tarefa aceita e em processo' : isExtra ? 'Extra aguardando pagamento' : item.done ? 'Concluido e aguardando pagamento' : `Em andamento: ${progress.done}/${progress.total} etapas`}</small>
                         </div>
-                        ${item.paid ? '<span class="order-status status-concluido">Pago</span>' : isExtra ? `<button type="button" data-pay-extra="${escapeHtml(item.id)}">Marcar pago</button>` : item.done ? `<button type="button" data-pay-assignment="${escapeHtml(item.orderId)}" data-product-id="${escapeHtml(item.productId || '')}">Marcar pago</button>` : '<span class="order-status status-processamento">Em processo</span>'}
+                        ${item.paid ? '<span class="order-status status-concluido">Pago</span>' : isTask && item.done ? '<span class="order-status status-pendente">Em A Pagar</span>' : isExtra ? `<button type="button" data-pay-extra="${escapeHtml(item.id)}">Marcar pago</button>` : item.done ? `<button type="button" data-pay-assignment="${escapeHtml(item.orderId)}" data-product-id="${escapeHtml(item.productId || '')}">Marcar pago</button>` : '<span class="order-status status-processamento">Em processo</span>'}
                     </div>`;
                 }).join('') || `<div style="color:var(--text-secondary);padding:10px;">${paymentFilter === 'paid' ? 'Nenhum pagamento registrado ainda.' : paymentFilter === 'process' ? 'Nenhum servico em processo.' : 'Nenhuma comissao concluida pendente de pagamento.'}</div>`;
                 paymentList.querySelectorAll('[data-pay-assignment]').forEach(button => {

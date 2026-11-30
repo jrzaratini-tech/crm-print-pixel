@@ -372,6 +372,8 @@ test('publica modulo de custeio e pagina de materiais', async () => {
   assert.match(productionPageResult.body, /Controle de comissoes da producao/);
   assert.match(productionPageResult.body, /extraPaymentOpen/);
   assert.match(productionPageResult.body, /data-payment-filter="process"/);
+  assert.match(productionPageResult.body, /rowType: 'task'/);
+  assert.match(productionPageResult.body, /Tarefa aceita e em processo/);
   assert.match(workerAppResult.body, /Concluido a receber/);
   assert.match(workerAppResult.body, /Historico \/ encerrados/);
   assert.match(workerAppResult.body, /assignedValue/);
@@ -1038,7 +1040,12 @@ test('oferece tarefa avulsa a varios colaboradores e gera despesa quando o prime
 
   const accepted = await workerPost(`/api/colaborador/tarefas/${created.body.task.id}/resposta`, { response: 'accept' }, firstLogin.body.token);
   assert.equal(accepted.response.status, 200);
+  assert.equal(accepted.body.task.status, 'assigned');
   assert.equal(accepted.body.task.assignedWorkerId, first.body.worker.id);
+  const taskPanel = await request('/api/production/tasks');
+  const acceptedInAdmin = taskPanel.body.tasks.find(task => task.id === created.body.task.id);
+  assert.equal(acceptedInAdmin.status, 'assigned');
+  assert.equal(acceptedInAdmin.assignedWorkerName, 'Tarefa Um');
 
   const lateAccept = await workerPost(`/api/colaborador/tarefas/${created.body.task.id}/resposta`, { response: 'accept' }, secondLogin.body.token);
   assert.equal(lateAccept.response.status, 409);

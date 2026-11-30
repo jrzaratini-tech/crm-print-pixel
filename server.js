@@ -2336,10 +2336,23 @@ function safeProductionTask(task = {}) {
 
 async function productionTasks() {
   const snapshot = await db.collection('production_tasks').get();
-  return snapshot.docs
+  const tasks = snapshot.docs
     .map(doc => ({ id: doc.id, ...doc.data() }))
     .filter(task => task.active !== false)
     .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0));
+  return Promise.all(tasks.map(async task => {
+    if (!task.expenseId) return task;
+    const expense = await db.collection('events').doc(task.expenseId).get();
+    if (!expense.exists || expense.data().deleted) return task;
+    const payload = expense.data().payload || {};
+    const paid = ['pago', 'paga'].includes(String(payload.statusPagamento || '').toLowerCase());
+    return {
+      ...task,
+      paymentStatus: paid ? 'paid' : 'pending',
+      paidAt: paid ? payload.dataPagamento || expense.data().updated_at || '' : '',
+      paidBy: paid ? payload.formaPagamento || 'Financeiro' : ''
+    };
+  }));
 }
 
 async function ensureProductionTaskExpense(task, completedAt) {

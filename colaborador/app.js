@@ -187,14 +187,17 @@
   function render() {
     const grouped = groupAssignments();
     const activeAssignments = [...grouped.open, ...grouped.ready, ...grouped.receivable];
-    $('totalCount').textContent = activeAssignments.length;
-    $('openCount').textContent = grouped.open.length;
+    const activeTasks = tasks.filter(task => ['offered', 'assigned'].includes(task.status));
+    const assignedTasks = tasks.filter(task => task.status === 'assigned');
+    const completedTasks = tasks.filter(task => task.status === 'completed' && task.paymentStatus !== 'paid');
+    $('totalCount').textContent = activeAssignments.length + activeTasks.length;
+    $('openCount').textContent = grouped.open.length + assignedTasks.length;
     $('readyCount').textContent = grouped.ready.length;
     $('doneCount').textContent = grouped.receivable.length;
     $('paidCount').textContent = grouped.history.length;
-    $('assignedValue').textContent = money(sumCommission(activeAssignments));
-    $('receivableValue').textContent = money(sumCommission(grouped.receivable));
-    if (!activeAssignments.length) showNotice('Nenhum trabalho ativo foi direcionado para voce neste momento.');
+    $('assignedValue').textContent = money(sumCommission(activeAssignments) + assignedTasks.reduce((sum, task) => sum + Number(task.amount || 0), 0));
+    $('receivableValue').textContent = money(sumCommission(grouped.receivable) + completedTasks.reduce((sum, task) => sum + Number(task.amount || 0), 0));
+    if (!activeAssignments.length && !activeTasks.length) showNotice('Nenhum trabalho ativo foi direcionado para voce neste momento.');
     else $('notice').hidden = true;
     renderList('openList', grouped.open, 'open', 'Nenhum trabalho aguardando produção.');
     $('readySection').hidden = grouped.ready.length === 0;
@@ -212,7 +215,7 @@
       card.className = `order ${task.status === 'completed' ? 'paid' : task.status === 'assigned' ? 'ready' : ''}`;
       const rejected = (task.rejectedWorkerIds || []).includes(currentWorker?.id);
       const status = task.status === 'completed' ? 'Concluída — a pagar'
-        : task.status === 'assigned' ? 'Aceita por você'
+        : task.status === 'assigned' ? 'Em processo'
           : rejected ? 'Oferta recusada' : 'Nova oferta';
       card.innerHTML = `
         <div class="row"><div><h2>${escapeHtml(task.title)}</h2><p>${escapeHtml(task.description || 'Sem instruções adicionais')}</p></div><span class="tag ${task.status === 'completed' ? 'paid' : task.status === 'assigned' ? 'ready' : 'waiting'}">${status}</span></div>
