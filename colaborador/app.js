@@ -4,6 +4,7 @@
   const TOKEN_KEY = 'printpixel_producao_token';
   let token = localStorage.getItem(TOKEN_KEY) || '';
   let assignments = [];
+  let tasks = [];
   let currentWorker = null;
   let currentOrderId = '';
   let deferredInstall = null;
@@ -200,6 +201,54 @@
     renderList('readyList', grouped.ready, 'ready', 'Nenhum trabalho pronto para entrega.');
     renderList('receivableList', grouped.receivable, 'done', 'Nenhum trabalho concluido aguardando pagamento.');
     renderList('paidList', grouped.history, 'history', 'Nenhum trabalho no historico.');
+    renderTasks();
+  }
+
+  function renderTasks() {
+    $('taskSection').hidden = tasks.length === 0;
+    $('taskList').replaceChildren();
+    tasks.forEach(task => {
+      const card = document.createElement('article');
+      card.className = `order ${task.status === 'completed' ? 'paid' : task.status === 'assigned' ? 'ready' : ''}`;
+      const rejected = (task.rejectedWorkerIds || []).includes(currentWorker?.id);
+      const status = task.status === 'completed' ? 'Concluída — a pagar'
+        : task.status === 'assigned' ? 'Aceita por você'
+          : rejected ? 'Oferta recusada' : 'Nova oferta';
+      card.innerHTML = `
+        <div class="row"><div><h2>${escapeHtml(task.title)}</h2><p>${escapeHtml(task.description || 'Sem instruções adicionais')}</p></div><span class="tag ${task.status === 'completed' ? 'paid' : task.status === 'assigned' ? 'ready' : 'waiting'}">${status}</span></div>
+        <div class="meta"><span>Valor: ${money(task.amount)}</span><span>${task.candidateWorkerIds?.length > 1 ? 'Oferta enviada a várias pessoas' : 'Oferta individual'}</span></div>
+        <div class="task-actions">
+          ${task.status === 'offered' && !rejected ? '<button type="button" data-task-accept>Aceitar</button><button type="button" class="secondary" data-task-reject>Recusar</button>' : ''}
+          ${task.status === 'assigned' ? '<button type="button" data-task-complete>Marcar como concluída</button>' : ''}
+        </div>`;
+      card.querySelector('[data-task-accept]')?.addEventListener('click', () => answerTask(task.id, 'accept'));
+      card.querySelector('[data-task-reject]')?.addEventListener('click', () => answerTask(task.id, 'reject'));
+      card.querySelector('[data-task-complete]')?.addEventListener('click', () => completeTask(task.id));
+      $('taskList').append(card);
+    });
+  }
+
+  async function answerTask(id, response) {
+    if (response === 'reject' && !confirm('Recusar esta tarefa?')) return;
+    try {
+      await api(`/api/colaborador/tarefas/${encodeURIComponent(id)}/resposta`, { method: 'POST', body: JSON.stringify({ response }) });
+      await load();
+      if (response === 'accept') showNotice('Tarefa aceita. Ela agora ficou reservada para você.');
+    } catch (error) {
+      alert(error.message);
+      await load();
+    }
+  }
+
+  async function completeTask(id) {
+    if (!confirm('Confirmar que esta tarefa foi concluída? O valor será lançado em A Pagar.')) return;
+    try {
+      await api(`/api/colaborador/tarefas/${encodeURIComponent(id)}/concluir`, { method: 'POST', body: '{}' });
+      await load();
+      showNotice('Tarefa concluída. O valor já foi enviado para A Pagar.');
+    } catch (error) {
+      alert(error.message);
+    }
   }
 
   async function load() {
@@ -211,24 +260,12 @@
       currentWorker = result.worker;
       $('workerName').textContent = result.worker.name;
       assignments = result.assignments;
+      tasks = result.tasks || [];
       render();
       if (currentOrderId) openOrder(currentOrderId);
     } catch (error) {
       showLogin(error.message);
     }
-  }
-
-  async function loadChat(orderId) {
-    const result = await api(`/api/colaborador/ordens/${encodeURIComponent(orderId)}/chat`);
-    const node = $('messages');
-    node.replaceChildren();
-    result.messages.forEach(message => {
-      const row = document.createElement('div');
-      row.className = 'message';
-      row.innerHTML = `<b>${escapeHtml(message.author)}</b><span>${escapeHtml(message.message)}</span><small>${new Date(message.createdAt).toLocaleString('pt-PT')}</small>`;
-      node.append(row);
-    });
-    node.scrollTop = node.scrollHeight;
   }
 
   async function openOrder(assignmentId) {
@@ -285,11 +322,6 @@
           <small>${Number(step.actualMinutes || 0)} min realizados · ${money(step.commissionValue || 0)}${owner}</small>
         </div>`;
         }).join('')}
-      </div>
-      <div class="box">
-        <b>Chat privado</b>
-        <div class="messages" id="messages"></div>
-        ${paid ? '<p>Servico pago e arquivado. Use o CRM para novas tratativas.</p>' : '<form class="chat" id="chatForm"><input id="chatInput" maxlength="1000" required placeholder="Escreva uma mensagem"><button class="send">Enviar</button></form>'}
       </div>`;
     $('orderDetail').querySelectorAll('[data-step]').forEach(input => input.addEventListener('change', async event => {
       const stepId = event.target.dataset.step;
@@ -307,16 +339,6 @@
       await api(`/api/colaborador/ordens/${encodeURIComponent(orderId)}/etapas`, { method: 'POST', body: JSON.stringify({ productId: assignment.productId, stepId: event.target.dataset.step, done: event.target.checked, qualityEvidence }) });
       await load();
     }));
-    if (!paid) {
-      $('chatForm').addEventListener('submit', async event => {
-        event.preventDefault();
-        const input = $('chatInput');
-        await api(`/api/colaborador/ordens/${encodeURIComponent(orderId)}/chat`, { method: 'POST', body: JSON.stringify({ message: input.value }) });
-        input.value = '';
-        await loadChat(orderId);
-      });
-    }
-    await loadChat(orderId);
     if (!$('orderDialog').open) $('orderDialog').showModal();
   }
 

@@ -223,6 +223,9 @@ p { color: var(--muted); line-height: 1.45; }
   color: #fff;
   font-weight: 800;
 }
+.task-actions { display: flex; gap: 8px; margin-top: 12px; }
+.task-actions button { flex: 1; width: auto; margin-top: 0; }
+.task-actions button.secondary { background: #e2e8f0; color: #334155; }
 
 .meta {
   display: grid;

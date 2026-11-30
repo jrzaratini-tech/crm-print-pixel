@@ -778,7 +778,7 @@ test('prontidão do ecossistema identifica ativações externas sem expor segred
   assert.equal(JSON.stringify(readiness.body).includes('test-shopify-secret'), false);
 });
 
-test('classifica OS para colaborador com login sem expor precos e permite chat privado', async () => {
+test('classifica OS para colaborador com login sem expor precos e sem chat privado', async () => {
   const order = await post('/api/database/commit', {
     schema: 'pedido',
     pageId: 'test',
@@ -856,10 +856,9 @@ test('classifica OS para colaborador com login sem expor precos e permite chat p
   assert.equal(step.body.steps.find(item => item.id === 'limpeza_embalagem').done, true);
 
   const workerChat = await workerPost(`/api/colaborador/ordens/${order.body.id}/chat`, { message: 'Preciso confirmar a fixacao.' }, token);
-  assert.equal(workerChat.response.status, 200);
+  assert.equal(workerChat.response.status, 404);
   const adminChat = await post(`/api/production/assignments/${order.body.id}/chat`, { message: 'Confirmado, use buchas metalicas.' });
-  assert.equal(adminChat.response.status, 200);
-  assert.equal(adminChat.body.messages.length, 2);
+  assert.equal(adminChat.response.status, 404);
 
   const rotated = await post(`/api/production/workers/${created.body.worker.id}/credentials`, { password: 'nova-senha-segura-456' });
   assert.equal(rotated.response.status, 200);
@@ -1015,6 +1014,55 @@ test('adiciona pagamento extra ao colaborador e baixa como despesa', async () =>
   assert.equal(expenses.body.events.length, 1);
   assert.equal(expenses.body.events[0].payload.valorTotal, 42.5);
   assert.equal(expenses.body.events[0].payload.tipoDespesa, 'pagamento_extra_producao');
+});
+
+test('oferece tarefa avulsa a varios colaboradores e gera despesa quando o primeiro conclui', async () => {
+  const first = await post('/api/production/workers', { name: 'Tarefa Um', username: 'tarefa.um', password: 'senha-segura-tarefa-um', role: 'apoio' });
+  const second = await post('/api/production/workers', { name: 'Tarefa Dois', username: 'tarefa.dois', password: 'senha-segura-tarefa-dois', role: 'apoio' });
+  const firstLogin = await post('/api/colaborador/login', { username: 'tarefa.um', password: 'senha-segura-tarefa-um' });
+  const secondLogin = await post('/api/colaborador/login', { username: 'tarefa.dois', password: 'senha-segura-tarefa-dois' });
+
+  const created = await post('/api/production/tasks', {
+    title: 'Limpeza da area X',
+    description: 'Limpar e organizar toda a bancada',
+    amount: 35,
+    workerIds: [first.body.worker.id, second.body.worker.id]
+  });
+  assert.equal(created.response.status, 201);
+  assert.equal(created.body.task.status, 'offered');
+
+  const firstSession = await workerRequest('/api/colaborador/session', firstLogin.body.token);
+  const secondSession = await workerRequest('/api/colaborador/session', secondLogin.body.token);
+  assert.ok(firstSession.body.tasks.some(task => task.id === created.body.task.id));
+  assert.ok(secondSession.body.tasks.some(task => task.id === created.body.task.id));
+
+  const accepted = await workerPost(`/api/colaborador/tarefas/${created.body.task.id}/resposta`, { response: 'accept' }, firstLogin.body.token);
+  assert.equal(accepted.response.status, 200);
+  assert.equal(accepted.body.task.assignedWorkerId, first.body.worker.id);
+
+  const lateAccept = await workerPost(`/api/colaborador/tarefas/${created.body.task.id}/resposta`, { response: 'accept' }, secondLogin.body.token);
+  assert.equal(lateAccept.response.status, 409);
+
+  const completed = await workerPost(`/api/colaborador/tarefas/${created.body.task.id}/concluir`, {}, firstLogin.body.token);
+  assert.equal(completed.response.status, 200);
+  assert.equal(completed.body.task.status, 'completed');
+  assert.ok(completed.body.expenseId);
+
+  const expenses = await post('/api/database/query', { schema: 'despesa', filters: { id: completed.body.expenseId } });
+  assert.equal(expenses.body.events.length, 1);
+  assert.equal(expenses.body.events[0].payload.valorTotal, 35);
+  assert.equal(expenses.body.events[0].payload.statusPagamento, 'pendente');
+  assert.equal(expenses.body.events[0].payload.tipoDespesa, 'tarefa_avulsa_producao');
+
+  const declinedTask = await post('/api/production/tasks', { title: 'Organizar estoque', amount: 20, workerIds: [first.body.worker.id] });
+  const rejected = await workerPost(`/api/colaborador/tarefas/${declinedTask.body.task.id}/resposta`, { response: 'reject' }, firstLogin.body.token);
+  assert.equal(rejected.response.status, 200);
+  const reoffered = await post(`/api/production/tasks/${declinedTask.body.task.id}/offer`, { workerIds: [second.body.worker.id] });
+  assert.equal(reoffered.response.status, 200);
+  assert.deepEqual(reoffered.body.task.rejectedWorkerIds, []);
+  const acceptedAfterReoffer = await workerPost(`/api/colaborador/tarefas/${declinedTask.body.task.id}/resposta`, { response: 'accept' }, secondLogin.body.token);
+  assert.equal(acceptedAfterReoffer.response.status, 200);
+  assert.equal(acceptedAfterReoffer.body.task.assignedWorkerId, second.body.worker.id);
 });
 
 test('devolve OS para fila e transfere para novo colaborador preservando progresso', async () => {

@@ -2324,6 +2324,66 @@ function productionPaymentExpenseId(type, id) {
   return `production-${type}-expense-${hash(id).slice(0, 32)}`;
 }
 
+function safeProductionTask(task = {}) {
+  return sanitizeForResponse({
+    ...task,
+    amount: money(task.amount),
+    candidateWorkerIds: Array.isArray(task.candidateWorkerIds) ? task.candidateWorkerIds : [],
+    candidateWorkers: Array.isArray(task.candidateWorkers) ? task.candidateWorkers : [],
+    rejectedWorkerIds: Array.isArray(task.rejectedWorkerIds) ? task.rejectedWorkerIds : []
+  });
+}
+
+async function productionTasks() {
+  const snapshot = await db.collection('production_tasks').get();
+  return snapshot.docs
+    .map(doc => ({ id: doc.id, ...doc.data() }))
+    .filter(task => task.active !== false)
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0));
+}
+
+async function ensureProductionTaskExpense(task, completedAt) {
+  const value = money(task.amount);
+  if (!task?.id || !(value > 0) || !completedAt) return null;
+  const eventId = productionPaymentExpenseId('task', task.id);
+  const workerName = text(task.assignedWorkerName || 'Colaborador de producao', 160);
+  const now = new Date().toISOString();
+  const payload = {
+    fornecedor: workerName,
+    nifFornecedor: '',
+    numeroFatura: `TAREFA-${String(task.id).slice(0, 40)}`,
+    tipoDocumento: 'RECIBO_INTERNO',
+    dataCompra: String(completedAt).slice(0, 10),
+    dataVencimento: String(completedAt).slice(0, 10),
+    descricao: `Tarefa avulsa: ${text(task.title, 160)}`,
+    categoria: 'MAO DE OBRA',
+    tipoDespesa: 'tarefa_avulsa_producao',
+    formaPagamento: '',
+    valorBruto: value,
+    valorIVA: 0,
+    valorTotal: value,
+    comIVA: 'nao',
+    ivaDedutivel: false,
+    statusPagamento: 'pendente',
+    origemLancamento: 'producao',
+    classificationStatus: 'classified',
+    classificationSource: 'production_task',
+    productionTaskId: task.id,
+    workerId: text(task.assignedWorkerId, 120),
+    workerName
+  };
+  await db.collection('events').doc(eventId).set(ENTITY_LINKS.normalizeEvent(eventId, {
+    schema: 'despesa',
+    pageId: 'ordemproducao',
+    timestamp: completedAt,
+    created_at: completedAt,
+    updated_at: now,
+    deleted: false,
+    payload
+  }), { merge: true });
+  return eventId;
+}
+
 async function ensureProductionPaymentExpense({ id, type, workerId, workerName, amount, description, paidAt, paidBy, assignmentId = '', orderId = '', productId = '' }) {
   const value = money(amount);
   if (!id || !type || !(value > 0) || !paidAt) return null;
@@ -2497,29 +2557,6 @@ async function assignmentForWorker(orderId, workerId, productId = '') {
   const workerIds = normalizeProductionWorkers(assignment.workerIds, assignment.workerId ? { id: assignment.workerId } : null);
   if (!worker || !workerIds.includes(workerId)) return null;
   return { id: assignmentId, ...assignment };
-}
-
-async function workerHasOrderAssignment(orderId, workerId) {
-  const worker = (await productionWorkers()).find(item => item.id === workerId && item.active !== false);
-  if (!worker) return false;
-  const snapshot = await db.collection('production_assignments').get();
-  return snapshot.docs.some(doc => {
-    const assignment = doc.data();
-    const workerIds = normalizeProductionWorkers(assignment.workerIds, assignment.workerId ? { id: assignment.workerId } : null);
-    return assignment.orderId === orderId
-      && assignment.active !== false
-      && workerIds.includes(workerId);
-  });
-}
-
-async function messagesForOrder(orderId) {
-  const snapshot = await db.collection('production_messages').get();
-  return snapshot.docs
-    .map(doc => ({ id: doc.id, ...doc.data() }))
-    .filter(message => message.orderId === orderId)
-    .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
-    .slice(-100)
-    .map(sanitizeForResponse);
 }
 
 async function deleteOrderArtifacts(orderId) {
@@ -3075,14 +3112,90 @@ app.get('/api/colaborador/session', requireWorker, async (req, res) => {
           order: safeOrderForWorker(order, assignment.productId)
         } : null;
       }));
+    const tasks = (await productionTasks())
+      .filter(task => task.assignedWorkerId === req.productionWorker.id
+        || (task.status === 'offered' && (task.candidateWorkerIds || []).includes(req.productionWorker.id)))
+      .map(task => safeProductionTask({
+        ...task,
+        canRespond: task.status === 'offered' && !task.rejectedWorkerIds.includes(req.productionWorker.id)
+      }));
     res.json({
       success: true,
       worker: sanitizeForResponse({ id: req.productionWorker.id, name: req.productionWorker.name, role: req.productionWorker.role }),
-      assignments: [...assignments.filter(Boolean), ...extraPayments].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+      assignments: [...assignments.filter(Boolean), ...extraPayments].sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)),
+      tasks
     });
   } catch (error) {
     console.error('Erro ao carregar painel do colaborador:', error);
     res.status(500).json({ success: false, message: 'Nao foi possivel carregar suas ordens.' });
+  }
+});
+
+app.post('/api/colaborador/tarefas/:id/resposta', requireWorker, async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!isSafeIdentifier(id)) return res.status(400).json({ success: false, message: 'Tarefa invalida.' });
+    const ref = db.collection('production_tasks').doc(id);
+    const snapshot = await ref.get();
+    if (!snapshot.exists || snapshot.data().active === false) return res.status(404).json({ success: false, message: 'Tarefa nao encontrada.' });
+    const task = { id, ...snapshot.data() };
+    if (!(task.candidateWorkerIds || []).includes(req.productionWorker.id)) return res.status(403).json({ success: false, message: 'Esta tarefa nao foi oferecida para voce.' });
+    const response = req.body?.response === 'accept' ? 'accept' : req.body?.response === 'reject' ? 'reject' : '';
+    if (!response) return res.status(400).json({ success: false, message: 'Informe se aceita ou recusa a tarefa.' });
+    const now = new Date().toISOString();
+    if (response === 'reject') {
+      if (task.status !== 'offered') return res.status(409).json({ success: false, message: 'Esta tarefa ja foi aceita por outro colaborador.' });
+      const rejectedWorkerIds = Array.from(new Set([...(task.rejectedWorkerIds || []), req.productionWorker.id]));
+      await ref.set({ ...task, rejectedWorkerIds, updatedAt: now });
+      return res.json({ success: true, task: safeProductionTask({ ...task, rejectedWorkerIds, updatedAt: now }) });
+    }
+    if ((task.rejectedWorkerIds || []).includes(req.productionWorker.id)) return res.status(409).json({ success: false, message: 'Voce ja recusou esta oferta. A administracao pode envia-la novamente.' });
+    if (task.status === 'assigned' && task.assignedWorkerId === req.productionWorker.id) return res.json({ success: true, task: safeProductionTask(task) });
+    if (task.status !== 'offered') return res.status(409).json({ success: false, message: 'Esta tarefa ja foi aceita por outro colaborador.' });
+    const claimRef = db.collection('production_task_claims').doc(id);
+    try {
+      await claimRef.create({ taskId: id, workerId: req.productionWorker.id, workerName: req.productionWorker.name, createdAt: now });
+    } catch (error) {
+      const claim = await claimRef.get();
+      if (!claim.exists || claim.data().workerId !== req.productionWorker.id) {
+        return res.status(409).json({ success: false, message: 'Outro colaborador aceitou esta tarefa primeiro.' });
+      }
+    }
+    const updated = {
+      ...task,
+      status: 'assigned',
+      assignedWorkerId: req.productionWorker.id,
+      assignedWorkerName: req.productionWorker.name,
+      acceptedAt: task.acceptedAt || now,
+      updatedAt: now
+    };
+    await ref.set(updated);
+    res.json({ success: true, task: safeProductionTask(updated) });
+  } catch (error) {
+    console.error('Erro ao responder tarefa avulsa:', error);
+    res.status(500).json({ success: false, message: 'Nao foi possivel responder a tarefa.' });
+  }
+});
+
+app.post('/api/colaborador/tarefas/:id/concluir', requireWorker, async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!isSafeIdentifier(id)) return res.status(400).json({ success: false, message: 'Tarefa invalida.' });
+    const ref = db.collection('production_tasks').doc(id);
+    const snapshot = await ref.get();
+    if (!snapshot.exists || snapshot.data().active === false) return res.status(404).json({ success: false, message: 'Tarefa nao encontrada.' });
+    const task = { id, ...snapshot.data() };
+    if (task.assignedWorkerId !== req.productionWorker.id) return res.status(403).json({ success: false, message: 'Esta tarefa pertence a outro colaborador.' });
+    if (task.status === 'completed') return res.json({ success: true, task: safeProductionTask(task) });
+    if (task.status !== 'assigned') return res.status(409).json({ success: false, message: 'A tarefa precisa estar aceita antes da conclusao.' });
+    const now = new Date().toISOString();
+    const expenseId = await ensureProductionTaskExpense(task, now);
+    const updated = { ...task, status: 'completed', completedAt: now, expenseId, updatedAt: now };
+    await ref.set(updated);
+    res.json({ success: true, task: safeProductionTask(updated), expenseId });
+  } catch (error) {
+    console.error('Erro ao concluir tarefa avulsa:', error);
+    res.status(500).json({ success: false, message: 'Nao foi possivel concluir a tarefa.' });
   }
 });
 
@@ -3222,27 +3335,6 @@ app.post('/api/colaborador/ordens/:id/etapas/tempo', requireWorker, async (req, 
   } catch (error) {
     console.error('Erro ao apontar tempo:', error);
     res.status(500).json({ success: false, message: 'Nao foi possivel apontar o tempo da etapa.' });
-  }
-});
-
-app.get('/api/colaborador/ordens/:id/chat', requireWorker, async (req, res) => {
-  const orderId = String(req.params.id || '');
-  if (!await workerHasOrderAssignment(orderId, req.productionWorker.id)) return res.status(404).json({ success: false, message: 'Conversa nao encontrada.' });
-  res.json({ success: true, messages: await messagesForOrder(orderId) });
-});
-
-app.post('/api/colaborador/ordens/:id/chat', requireWorker, async (req, res) => {
-  try {
-    const orderId = String(req.params.id || '');
-    if (!await workerHasOrderAssignment(orderId, req.productionWorker.id)) return res.status(404).json({ success: false, message: 'Conversa nao encontrada.' });
-    const message = text(req.body?.message, 1000);
-    if (!message || containsUnsafeMarkup(message)) return res.status(400).json({ success: false, message: 'Mensagem invalida.' });
-    const now = new Date().toISOString();
-    await db.collection('production_messages').add({ orderId, workerId: req.productionWorker.id, author: req.productionWorker.name, authorType: 'worker', message, createdAt: now });
-    res.json({ success: true, messages: await messagesForOrder(orderId) });
-  } catch (error) {
-    console.error('Erro ao enviar mensagem do colaborador:', error);
-    res.status(500).json({ success: false, message: 'Nao foi possivel enviar a mensagem.' });
   }
 });
 
@@ -7982,6 +8074,99 @@ app.post('/api/production/assignments/:id/payment', async (req, res) => {
   }
 });
 
+app.get('/api/production/tasks', async (req, res) => {
+  try {
+    res.json({ success: true, tasks: (await productionTasks()).map(safeProductionTask) });
+  } catch (error) {
+    console.error('Erro ao listar tarefas avulsas:', error);
+    res.status(500).json({ success: false, message: 'Nao foi possivel carregar as tarefas avulsas.' });
+  }
+});
+
+app.post('/api/production/tasks', async (req, res) => {
+  try {
+    const title = text(req.body?.title, 160);
+    const description = text(req.body?.description, 1000);
+    const amount = money(req.body?.amount);
+    const workerIds = Array.from(new Set((Array.isArray(req.body?.workerIds) ? req.body.workerIds : [req.body?.workerId]).map(id => text(id, 120)).filter(Boolean)));
+    const workers = (await productionWorkers()).filter(worker => worker.active !== false && workerIds.includes(worker.id));
+    if (!title || containsUnsafeMarkup({ title, description })) return res.status(400).json({ success: false, message: 'Informe um titulo valido para a tarefa.' });
+    if (!(amount > 0)) return res.status(400).json({ success: false, message: 'Informe um valor maior que zero.' });
+    if (!workers.length || workers.length !== workerIds.length) return res.status(400).json({ success: false, message: 'Selecione ao menos um colaborador ativo.' });
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const task = {
+      id,
+      title,
+      description,
+      amount,
+      status: 'offered',
+      candidateWorkerIds: workerIds,
+      candidateWorkers: workers.map(worker => ({ id: worker.id, name: worker.name, role: worker.role })),
+      rejectedWorkerIds: [],
+      assignedWorkerId: '',
+      assignedWorkerName: '',
+      active: true,
+      offeredAt: now,
+      createdAt: now,
+      updatedAt: now
+    };
+    await db.collection('production_tasks').doc(id).set(task);
+    res.status(201).json({ success: true, task: safeProductionTask(task) });
+  } catch (error) {
+    console.error('Erro ao criar tarefa avulsa:', error);
+    res.status(500).json({ success: false, message: 'Nao foi possivel criar a tarefa avulsa.' });
+  }
+});
+
+app.post('/api/production/tasks/:id/offer', async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!isSafeIdentifier(id)) return res.status(400).json({ success: false, message: 'Tarefa invalida.' });
+    const ref = db.collection('production_tasks').doc(id);
+    const snapshot = await ref.get();
+    if (!snapshot.exists || snapshot.data().active === false) return res.status(404).json({ success: false, message: 'Tarefa nao encontrada.' });
+    const task = { id, ...snapshot.data() };
+    if (task.status !== 'offered') return res.status(409).json({ success: false, message: 'Somente tarefas ainda nao aceitas podem ser reenviadas.' });
+    const workerIds = Array.from(new Set((Array.isArray(req.body?.workerIds) ? req.body.workerIds : [req.body?.workerId]).map(workerId => text(workerId, 120)).filter(Boolean)));
+    const workers = (await productionWorkers()).filter(worker => worker.active !== false && workerIds.includes(worker.id));
+    if (!workers.length || workers.length !== workerIds.length) return res.status(400).json({ success: false, message: 'Selecione ao menos um colaborador ativo.' });
+    const now = new Date().toISOString();
+    const updated = {
+      ...task,
+      candidateWorkerIds: workerIds,
+      candidateWorkers: workers.map(worker => ({ id: worker.id, name: worker.name, role: worker.role })),
+      rejectedWorkerIds: [],
+      offeredAt: now,
+      updatedAt: now
+    };
+    await ref.set(updated);
+    res.json({ success: true, task: safeProductionTask(updated) });
+  } catch (error) {
+    console.error('Erro ao reenviar tarefa avulsa:', error);
+    res.status(500).json({ success: false, message: 'Nao foi possivel reenviar a tarefa.' });
+  }
+});
+
+app.post('/api/production/tasks/:id/cancel', async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!isSafeIdentifier(id)) return res.status(400).json({ success: false, message: 'Tarefa invalida.' });
+    const ref = db.collection('production_tasks').doc(id);
+    const snapshot = await ref.get();
+    if (!snapshot.exists || snapshot.data().active === false) return res.status(404).json({ success: false, message: 'Tarefa nao encontrada.' });
+    const task = { id, ...snapshot.data() };
+    if (task.status === 'completed') return res.status(409).json({ success: false, message: 'Uma tarefa concluida nao pode ser cancelada.' });
+    const now = new Date().toISOString();
+    const updated = { ...task, status: 'cancelled', cancelledAt: now, updatedAt: now };
+    await ref.set(updated);
+    res.json({ success: true, task: safeProductionTask(updated) });
+  } catch (error) {
+    console.error('Erro ao cancelar tarefa avulsa:', error);
+    res.status(500).json({ success: false, message: 'Nao foi possivel cancelar a tarefa.' });
+  }
+});
+
 app.get('/api/production/extra-payments', async (req, res) => {
   try {
     const payments = await productionExtraPayments();
@@ -8122,25 +8307,6 @@ app.post('/api/production/assignments/:id/unassign', async (req, res) => {
   } catch (error) {
     console.error('Erro ao desclassificar OS:', error);
     res.status(500).json({ success: false, message: 'Nao foi possivel devolver a O.S. para a fila.' });
-  }
-});
-
-app.get('/api/production/assignments/:id/chat', async (req, res) => {
-  res.json({ success: true, messages: await messagesForOrder(String(req.params.id || '')) });
-});
-
-app.post('/api/production/assignments/:id/chat', async (req, res) => {
-  try {
-    const orderId = String(req.params.id || '');
-    const assignmentDoc = await db.collection('production_assignments').doc(orderId).get();
-    if (!assignmentDoc.exists) return res.status(404).json({ success: false, message: 'Classifique a OS antes de iniciar a conversa.' });
-    const message = text(req.body?.message, 1000);
-    if (!message || containsUnsafeMarkup(message)) return res.status(400).json({ success: false, message: 'Mensagem invalida.' });
-    await db.collection('production_messages').add({ orderId, workerId: assignmentDoc.data().workerId, author: 'Equipe interna', authorType: 'admin', message, createdAt: new Date().toISOString() });
-    res.json({ success: true, messages: await messagesForOrder(orderId) });
-  } catch (error) {
-    console.error('Erro ao enviar mensagem interna:', error);
-    res.status(500).json({ success: false, message: 'Nao foi possivel enviar a mensagem.' });
   }
 });
 

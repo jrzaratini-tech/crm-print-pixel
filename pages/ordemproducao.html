@@ -1408,8 +1408,14 @@
                     <p style="margin:4px 0 0;color:var(--text-secondary)">Serviços concluídos entram como saldo a pagar. Ao confirmar o pagamento, somem do painel principal do colaborador.</p>
                 </div>
                 <div class="payment-actions">
+                    <button type="button" class="refresh-btn" id="productionTaskOpen"><i class="fas fa-list-check"></i> Nova tarefa avulsa</button>
                     <button type="button" class="refresh-btn" id="extraPaymentOpen"><i class="fas fa-plus"></i> Pagamento extra</button>
                 </div>
+            </div>
+            <div class="classification-box" style="margin-bottom:18px">
+                <strong>Tarefas avulsas — aceitar, recusar e concluir</strong>
+                <p style="margin:5px 0 12px;color:var(--text-secondary)">Envie para uma pessoa ou para várias. Quando várias receberem, a primeira que aceitar fica responsável.</p>
+                <div class="payment-list" id="productionTaskList"></div>
             </div>
             <div class="payment-summary" id="paymentSummary"></div>
             <div class="payment-tabs">
@@ -1458,16 +1464,27 @@
                     <strong>Histórico produtivo do artigo</strong>
                     <div class="production-chat-list" id="classificationHistory"></div>
                 </div>
-                <div class="classification-box">
-                    <strong>Chat privado da O.S.</strong>
-                    <div class="production-chat-list" id="classificationMessages"></div>
-                    <form class="production-chat" id="classificationChatForm">
-                        <input id="classificationChatInput" maxlength="1000" placeholder="Escreva uma mensagem para o colaborador">
-                        <button class="refresh-btn" type="submit"><i class="fas fa-paper-plane"></i> Enviar</button>
-                    </form>
-                </div>
                 <button class="refresh-btn" id="classificationSave" style="width:100%;margin-top:18px;"><i class="fas fa-save"></i> Salvar classificação</button>
                 <button class="refresh-btn danger" id="classificationUnassign" style="width:100%;margin-top:10px;"><i class="fas fa-rotate-left"></i> Desclassificar e devolver à fila</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="productionTaskOverlay">
+        <div class="modal-container">
+            <div class="modal-header">
+                <h2 class="modal-title" id="productionTaskModalTitle">Nova tarefa avulsa</h2>
+                <button class="modal-close" id="productionTaskClose"><i class="fas fa-times"></i></button>
+            </div>
+            <div class="modal-content">
+                <div class="classification-grid">
+                    <label>Título da tarefa<input id="productionTaskTitle" maxlength="160" placeholder="Ex.: Limpeza da área X"></label>
+                    <label>Valor a pagar (€)<input id="productionTaskAmount" type="number" min="0.01" step="0.01"></label>
+                    <label style="grid-column:1/-1">Descrição e instruções<input id="productionTaskDescription" maxlength="1000" placeholder="Explique o que precisa ser feito"></label>
+                    <label style="grid-column:1/-1">Oferecer aos colaboradores<div class="classification-workers" id="productionTaskWorkers"></div></label>
+                </div>
+                <p style="color:var(--text-secondary)">Pode marcar várias pessoas. A primeira que aceitar fica com a tarefa; para as outras, a oferta é encerrada automaticamente.</p>
+                <button class="refresh-btn" id="productionTaskSave" style="width:100%;margin-top:12px"><i class="fas fa-paper-plane"></i> Enviar oferta</button>
             </div>
         </div>
     </div>
@@ -1533,6 +1550,16 @@
             const extraPaymentAmount = document.getElementById('extraPaymentAmount');
             const extraPaymentDescription = document.getElementById('extraPaymentDescription');
             const extraPaymentSave = document.getElementById('extraPaymentSave');
+            const productionTaskOpen = document.getElementById('productionTaskOpen');
+            const productionTaskList = document.getElementById('productionTaskList');
+            const productionTaskOverlay = document.getElementById('productionTaskOverlay');
+            const productionTaskClose = document.getElementById('productionTaskClose');
+            const productionTaskModalTitle = document.getElementById('productionTaskModalTitle');
+            const productionTaskTitle = document.getElementById('productionTaskTitle');
+            const productionTaskAmount = document.getElementById('productionTaskAmount');
+            const productionTaskDescription = document.getElementById('productionTaskDescription');
+            const productionTaskWorkers = document.getElementById('productionTaskWorkers');
+            const productionTaskSave = document.getElementById('productionTaskSave');
             const classificationOverlay = document.getElementById('classificationOverlay');
             const classificationClose = document.getElementById('classificationClose');
             const classificationTitle = document.getElementById('classificationTitle');
@@ -1541,9 +1568,6 @@
             const classificationCommission = document.getElementById('classificationCommission');
             const classificationSteps = document.getElementById('classificationSteps');
             const classificationHistory = document.getElementById('classificationHistory');
-            const classificationMessages = document.getElementById('classificationMessages');
-            const classificationChatForm = document.getElementById('classificationChatForm');
-            const classificationChatInput = document.getElementById('classificationChatInput');
             const classificationSave = document.getElementById('classificationSave');
             const classificationUnassign = document.getElementById('classificationUnassign');
             
@@ -1556,6 +1580,8 @@
             let productionWorkers = [];
             let productionAssignments = [];
             let productionExtraPayments = [];
+            let productionTasks = [];
+            let reofferTaskId = '';
             let productionSteps = [];
             let productionProcessCatalog = [];
             let classificationOrder = null;
@@ -2083,21 +2109,103 @@
             // ============================================
             
             async function carregarMetadadosProducao() {
-                const [workersResponse, assignmentsResponse, extrasResponse] = await Promise.all([
+                const [workersResponse, assignmentsResponse, extrasResponse, tasksResponse] = await Promise.all([
                     fetch('/api/production/workers'),
                     fetch('/api/production/assignments'),
-                    fetch('/api/production/extra-payments')
+                    fetch('/api/production/extra-payments'),
+                    fetch('/api/production/tasks')
                 ]);
-                if (!workersResponse.ok || !assignmentsResponse.ok || !extrasResponse.ok) throw new Error('Erro ao carregar classificação da produção');
+                if (!workersResponse.ok || !assignmentsResponse.ok || !extrasResponse.ok || !tasksResponse.ok) throw new Error('Erro ao carregar classificação da produção');
                 const workersResult = await workersResponse.json();
                 const assignmentsResult = await assignmentsResponse.json();
                 const extrasResult = await extrasResponse.json();
+                const tasksResult = await tasksResponse.json();
                 productionWorkers = workersResult.workers || [];
                 productionSteps = workersResult.steps || [];
                 productionProcessCatalog = workersResult.processCatalog || [];
                 productionAssignments = assignmentsResult.assignments || [];
                 productionExtraPayments = extrasResult.payments || [];
+                productionTasks = tasksResult.tasks || [];
                 atualizarFiltrosOperacionais();
+                renderProductionTasks();
+            }
+
+            function taskStatusLabel(task) {
+                if (task.status === 'completed') return 'Concluída — lançada em A Pagar';
+                if (task.status === 'cancelled') return 'Cancelada';
+                if (task.status === 'assigned') return `Aceita por ${task.assignedWorkerName || 'colaborador'}`;
+                const rejected = (task.rejectedWorkerIds || []).length;
+                const total = (task.candidateWorkerIds || []).length;
+                return total > 0 && rejected >= total ? 'Todos recusaram — reenvie para outra pessoa' : `Aguardando resposta · ${rejected}/${total} recusaram`;
+            }
+
+            function renderProductionTasks() {
+                const visible = productionTasks.filter(task => task.status !== 'cancelled').slice(0, 30);
+                productionTaskList.innerHTML = visible.map(task => `
+                    <div class="payment-row">
+                        <div>
+                            <strong>${escapeHtml(task.title)} — ${formatarMoedaPadrao(task.amount)}</strong>
+                            <small>${escapeHtml(task.description || 'Sem instruções adicionais')}</small>
+                            <small>${escapeHtml(taskStatusLabel(task))}</small>
+                            <small>Oferta: ${(task.candidateWorkers || []).map(worker => escapeHtml(worker.name)).join(', ') || 'Nenhum colaborador'}</small>
+                        </div>
+                        <div class="payment-actions">
+                            ${task.status === 'offered' ? `<button type="button" data-reoffer-task="${escapeHtml(task.id)}">Reenviar</button>` : ''}
+                            ${['offered', 'assigned'].includes(task.status) ? `<button type="button" data-cancel-task="${escapeHtml(task.id)}">Cancelar</button>` : `<span class="order-status ${task.status === 'completed' ? 'status-concluido' : ''}">${task.status === 'completed' ? 'A Pagar' : 'Encerrada'}</span>`}
+                        </div>
+                    </div>`).join('') || '<div style="color:var(--text-secondary);padding:10px">Nenhuma tarefa avulsa cadastrada.</div>';
+                productionTaskList.querySelectorAll('[data-reoffer-task]').forEach(button => button.addEventListener('click', () => openProductionTaskModal(button.dataset.reofferTask)));
+                productionTaskList.querySelectorAll('[data-cancel-task]').forEach(button => button.addEventListener('click', () => cancelProductionTask(button.dataset.cancelTask)));
+            }
+
+            function openProductionTaskModal(taskId = '') {
+                reofferTaskId = taskId;
+                const task = productionTasks.find(item => item.id === taskId);
+                productionTaskModalTitle.textContent = task ? `Reenviar: ${task.title}` : 'Nova tarefa avulsa';
+                productionTaskTitle.value = task?.title || '';
+                productionTaskTitle.disabled = Boolean(task);
+                productionTaskAmount.value = task?.amount || '';
+                productionTaskAmount.disabled = Boolean(task);
+                productionTaskDescription.value = task?.description || '';
+                productionTaskDescription.disabled = Boolean(task);
+                const selected = new Set(task?.candidateWorkerIds || []);
+                productionTaskWorkers.innerHTML = productionWorkers.map(worker => `<label class="classification-worker"><input type="checkbox" value="${escapeHtml(worker.id)}" ${selected.has(worker.id) ? 'checked' : ''}><span>${escapeHtml(worker.name)} · ${escapeHtml(worker.role || '')}</span></label>`).join('');
+                productionTaskSave.innerHTML = task ? '<i class="fas fa-paper-plane"></i> Reenviar oferta' : '<i class="fas fa-paper-plane"></i> Enviar oferta';
+                productionTaskOverlay.classList.add('active');
+            }
+
+            function closeProductionTaskModal() {
+                productionTaskOverlay.classList.remove('active');
+                reofferTaskId = '';
+            }
+
+            async function saveProductionTask() {
+                const isReoffer = Boolean(reofferTaskId);
+                const workerIds = Array.from(productionTaskWorkers.querySelectorAll('input:checked')).map(input => input.value);
+                if (!workerIds.length) return alert('Selecione ao menos um colaborador.');
+                const body = reofferTaskId ? { workerIds } : {
+                    title: productionTaskTitle.value.trim(),
+                    description: productionTaskDescription.value.trim(),
+                    amount: parseFloat(productionTaskAmount.value) || 0,
+                    workerIds
+                };
+                if (!reofferTaskId && !body.title) return alert('Informe o título da tarefa.');
+                if (!reofferTaskId && !(body.amount > 0)) return alert('Informe um valor maior que zero.');
+                const url = reofferTaskId ? `/api/production/tasks/${encodeURIComponent(reofferTaskId)}/offer` : '/api/production/tasks';
+                const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                const result = await response.json();
+                if (!response.ok) return alert(result.message || 'Não foi possível enviar a tarefa.');
+                closeProductionTaskModal();
+                await carregarMetadadosProducao();
+                alert(isReoffer ? 'Oferta reenviada.' : 'Tarefa enviada aos colaboradores selecionados.');
+            }
+
+            async function cancelProductionTask(id) {
+                if (!confirm('Cancelar esta tarefa avulsa?')) return;
+                const response = await fetch(`/api/production/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                const result = await response.json();
+                if (!response.ok) return alert(result.message || 'Não foi possível cancelar a tarefa.');
+                await carregarMetadadosProducao();
             }
 
             function assignmentsOf(orderId) {
@@ -2356,30 +2464,12 @@
                 classificationUnassign.hidden = !assignment;
             }
 
-            async function carregarChatClassificacao(orderId) {
-                const response = await fetch(`/api/production/assignments/${encodeURIComponent(orderId)}/chat`);
-                if (!response.ok) {
-                    classificationMessages.innerHTML = '<p style="color:var(--text-secondary)">Salve a classificação para iniciar a conversa.</p>';
-                    return;
-                }
-                const result = await response.json();
-                classificationMessages.innerHTML = (result.messages || []).map(message => `
-                    <div class="production-chat-message">
-                        <strong>${escapeHtml(message.author)}</strong>
-                        <span>${escapeHtml(message.message)}</span>
-                        <small>${escapeHtml(formatarDataPadrao(message.createdAt, true))}</small>
-                    </div>
-                `).join('') || '<p style="color:var(--text-secondary)">Nenhuma mensagem nesta O.S.</p>';
-                classificationMessages.scrollTop = classificationMessages.scrollHeight;
-            }
-
             async function abrirClassificacao(ordem) {
                 classificationOrder = ordem;
                 classificationTitle.textContent = `Classificar ${ordem.numero}`;
                 classificationProduct.innerHTML = (ordem.produtos || []).map((product, index) => `<option value="item_${index}">${escapeHtml(product.nome || `Produto ${index + 1}`)}${product.tamanho ? ` · ${escapeHtml(product.tamanho)}` : ''}</option>`).join('');
                 if (!classificationProduct.options.length) classificationProduct.innerHTML = '<option value="">Serviço geral da O.S.</option>';
                 carregarItemClassificacao();
-                await carregarChatClassificacao(ordem.id);
                 classificationOverlay.classList.add('active');
             }
 
@@ -3521,6 +3611,12 @@
                 if (event.target === extraPaymentOverlay) closeExtraPaymentModal();
             });
             extraPaymentSave.addEventListener('click', saveExtraPayment);
+            productionTaskOpen.addEventListener('click', () => openProductionTaskModal());
+            productionTaskClose.addEventListener('click', closeProductionTaskModal);
+            productionTaskOverlay.addEventListener('click', event => {
+                if (event.target === productionTaskOverlay) closeProductionTaskModal();
+            });
+            productionTaskSave.addEventListener('click', saveProductionTask);
             classificationClose.addEventListener('click', fecharClassificacao);
             classificationOverlay.addEventListener('click', event => {
                 if (event.target === classificationOverlay) fecharClassificacao();
@@ -3536,20 +3632,6 @@
                 const selected = Array.from(classificationSteps.querySelectorAll('input:checked')).map(input => input.value);
                 renderClassificationSteps(selected);
             });
-            classificationChatForm.addEventListener('submit', async event => {
-                event.preventDefault();
-                if (!classificationOrder || !classificationChatInput.value.trim()) return;
-                const response = await fetch(`/api/production/assignments/${encodeURIComponent(classificationOrder.id)}/chat`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: classificationChatInput.value })
-                });
-                const result = await response.json();
-                if (!response.ok) return alert(result.message || 'Não foi possível enviar a mensagem.');
-                classificationChatInput.value = '';
-                await carregarChatClassificacao(classificationOrder.id);
-            });
-
             // Iniciar carregamento das ordens
             carregarOrdens();
             

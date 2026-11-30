@@ -32,6 +32,14 @@ function createMemoryDb() {
         },
         get: async () => snapshotFor(records),
         doc: id => ({
+          create: async data => {
+            if (records.has(id)) {
+              const error = new Error('Documento ja existe');
+              error.code = 6;
+              throw error;
+            }
+            records.set(id, data);
+          },
           set: async (data, options = {}) => records.set(id, options.merge ? { ...(records.get(id) || {}), ...data } : data),
           get: async () => ({ exists: records.has(id), data: () => records.get(id) }),
           update: async updates => {
