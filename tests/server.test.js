@@ -374,6 +374,7 @@ test('publica modulo de custeio e pagina de materiais', async () => {
   assert.match(productionPageResult.body, /data-payment-filter="process"/);
   assert.match(productionPageResult.body, /rowType: 'task'/);
   assert.match(productionPageResult.body, /Tarefa aceita e em processo/);
+  assert.match(productionPageResult.body, /data-pay-task/);
   assert.match(workerAppResult.body, /Concluido a receber/);
   assert.match(workerAppResult.body, /Historico \/ encerrados/);
   assert.match(workerAppResult.body, /assignedValue/);
@@ -1049,6 +1050,8 @@ test('oferece tarefa avulsa a varios colaboradores e gera despesa quando o prime
 
   const lateAccept = await workerPost(`/api/colaborador/tarefas/${created.body.task.id}/resposta`, { response: 'accept' }, secondLogin.body.token);
   assert.equal(lateAccept.response.status, 409);
+  const prematurePayment = await post(`/api/production/tasks/${created.body.task.id}/payment`, { paidBy: 'Financeiro' });
+  assert.equal(prematurePayment.response.status, 409);
 
   const completed = await workerPost(`/api/colaborador/tarefas/${created.body.task.id}/concluir`, {}, firstLogin.body.token);
   assert.equal(completed.response.status, 200);
@@ -1060,6 +1063,17 @@ test('oferece tarefa avulsa a varios colaboradores e gera despesa quando o prime
   assert.equal(expenses.body.events[0].payload.valorTotal, 35);
   assert.equal(expenses.body.events[0].payload.statusPagamento, 'pendente');
   assert.equal(expenses.body.events[0].payload.tipoDespesa, 'tarefa_avulsa_producao');
+
+  const paid = await post(`/api/production/tasks/${created.body.task.id}/payment`, { paidBy: 'Financeiro' });
+  assert.equal(paid.response.status, 200);
+  assert.equal(paid.body.task.paymentStatus, 'paid');
+  const paidExpenses = await post('/api/database/query', { schema: 'despesa', filters: { id: completed.body.expenseId } });
+  assert.equal(paidExpenses.body.events[0].payload.statusPagamento, 'pago');
+  assert.equal(paidExpenses.body.events[0].payload.formaPagamento, 'Financeiro');
+  const afterPayment = await workerRequest('/api/colaborador/session', firstLogin.body.token);
+  const paidTask = afterPayment.body.tasks.find(task => task.id === created.body.task.id);
+  assert.equal(paidTask.paymentStatus, 'paid');
+  assert.ok(paidTask.paidAt);
 
   const declinedTask = await post('/api/production/tasks', { title: 'Organizar estoque', amount: 20, workerIds: [first.body.worker.id] });
   const rejected = await workerPost(`/api/colaborador/tarefas/${declinedTask.body.task.id}/resposta`, { response: 'reject' }, firstLogin.body.token);

@@ -3130,7 +3130,8 @@ app.get('/api/colaborador/session', requireWorker, async (req, res) => {
         || (task.status === 'offered' && (task.candidateWorkerIds || []).includes(req.productionWorker.id)))
       .map(task => safeProductionTask({
         ...task,
-        canRespond: task.status === 'offered' && !task.rejectedWorkerIds.includes(req.productionWorker.id)
+        canRespond: task.status === 'offered' && !task.rejectedWorkerIds.includes(req.productionWorker.id),
+        canComplete: task.status === 'assigned' && task.assignedWorkerId === req.productionWorker.id
       }));
     res.json({
       success: true,
@@ -8177,6 +8178,42 @@ app.post('/api/production/tasks/:id/cancel', async (req, res) => {
   } catch (error) {
     console.error('Erro ao cancelar tarefa avulsa:', error);
     res.status(500).json({ success: false, message: 'Nao foi possivel cancelar a tarefa.' });
+  }
+});
+
+app.post('/api/production/tasks/:id/payment', async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!isSafeIdentifier(id)) return res.status(400).json({ success: false, message: 'Tarefa invalida.' });
+    const ref = db.collection('production_tasks').doc(id);
+    const snapshot = await ref.get();
+    if (!snapshot.exists || snapshot.data().active === false) return res.status(404).json({ success: false, message: 'Tarefa nao encontrada.' });
+    const task = { id, ...snapshot.data() };
+    if (task.status !== 'completed') return res.status(409).json({ success: false, message: 'O colaborador precisa concluir a tarefa antes do pagamento.' });
+    if (task.paymentStatus === 'paid') return res.json({ success: true, task: safeProductionTask(task), expenseId: task.expenseId });
+    const now = new Date().toISOString();
+    const paidBy = text(req.body?.paidBy || 'Equipe interna', 100);
+    const expenseId = task.expenseId || await ensureProductionTaskExpense(task, task.completedAt || now);
+    const expenseRef = db.collection('events').doc(expenseId);
+    const expenseSnapshot = await expenseRef.get();
+    if (!expenseSnapshot.exists) return res.status(500).json({ success: false, message: 'A despesa desta tarefa nao foi encontrada.' });
+    const expense = expenseSnapshot.data();
+    await expenseRef.set({
+      ...expense,
+      payload: {
+        ...(expense.payload || {}),
+        statusPagamento: 'pago',
+        dataPagamento: now.slice(0, 10),
+        formaPagamento: paidBy
+      },
+      updated_at: now
+    });
+    const updated = { ...task, expenseId, paymentStatus: 'paid', paidAt: now, paidBy, updatedAt: now };
+    await ref.set(updated);
+    res.json({ success: true, task: safeProductionTask(updated), expenseId });
+  } catch (error) {
+    console.error('Erro ao pagar tarefa avulsa:', error);
+    res.status(500).json({ success: false, message: 'Nao foi possivel marcar a tarefa como paga.' });
   }
 });
 

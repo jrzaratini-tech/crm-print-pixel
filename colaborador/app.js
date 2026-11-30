@@ -187,14 +187,15 @@
   function render() {
     const grouped = groupAssignments();
     const activeAssignments = [...grouped.open, ...grouped.ready, ...grouped.receivable];
-    const activeTasks = tasks.filter(task => ['offered', 'assigned'].includes(task.status));
+    const activeTasks = tasks.filter(task => task.paymentStatus !== 'paid' && task.status !== 'cancelled');
     const assignedTasks = tasks.filter(task => task.status === 'assigned');
     const completedTasks = tasks.filter(task => task.status === 'completed' && task.paymentStatus !== 'paid');
+    const paidTasks = tasks.filter(task => task.paymentStatus === 'paid');
     $('totalCount').textContent = activeAssignments.length + activeTasks.length;
     $('openCount').textContent = grouped.open.length + assignedTasks.length;
     $('readyCount').textContent = grouped.ready.length;
-    $('doneCount').textContent = grouped.receivable.length;
-    $('paidCount').textContent = grouped.history.length;
+    $('doneCount').textContent = grouped.receivable.length + completedTasks.length;
+    $('paidCount').textContent = grouped.history.length + paidTasks.length;
     $('assignedValue').textContent = money(sumCommission(activeAssignments) + assignedTasks.reduce((sum, task) => sum + Number(task.amount || 0), 0));
     $('receivableValue').textContent = money(sumCommission(grouped.receivable) + completedTasks.reduce((sum, task) => sum + Number(task.amount || 0), 0));
     if (!activeAssignments.length && !activeTasks.length) showNotice('Nenhum trabalho ativo foi direcionado para voce neste momento.');
@@ -208,26 +209,33 @@
   }
 
   function renderTasks() {
-    $('taskSection').hidden = tasks.length === 0;
+    const visibleTasks = tasks.filter(task => task.paymentStatus !== 'paid' && task.status !== 'cancelled');
+    const paidTasks = tasks.filter(task => task.paymentStatus === 'paid');
+    $('taskSection').hidden = visibleTasks.length === 0;
     $('taskList').replaceChildren();
-    tasks.forEach(task => {
+    [...visibleTasks.map(task => ({ task, target: $('taskList') })), ...paidTasks.map(task => ({ task, target: $('paidList') }))].forEach(({ task, target }) => {
       const card = document.createElement('article');
-      card.className = `order ${task.status === 'completed' ? 'paid' : task.status === 'assigned' ? 'ready' : ''}`;
+      const taskPaid = task.paymentStatus === 'paid';
+      const canComplete = task.canComplete === true || (task.status === 'assigned' && task.assignedWorkerId === currentWorker?.id);
+      card.className = `order ${taskPaid ? 'paid' : task.status === 'completed' ? 'done' : task.status === 'assigned' ? 'ready' : ''}`;
       const rejected = (task.rejectedWorkerIds || []).includes(currentWorker?.id);
-      const status = task.status === 'completed' ? 'Concluída — a pagar'
+      const status = taskPaid ? 'Pago'
+        : task.status === 'completed' ? 'Concluída — a pagar'
         : task.status === 'assigned' ? 'Em processo'
           : rejected ? 'Oferta recusada' : 'Nova oferta';
       card.innerHTML = `
-        <div class="row"><div><h2>${escapeHtml(task.title)}</h2><p>${escapeHtml(task.description || 'Sem instruções adicionais')}</p></div><span class="tag ${task.status === 'completed' ? 'paid' : task.status === 'assigned' ? 'ready' : 'waiting'}">${status}</span></div>
+        <div class="row"><div><h2>${escapeHtml(task.title)}</h2><p>${escapeHtml(task.description || 'Sem instruções adicionais')}</p></div><span class="tag ${taskPaid ? 'paid' : task.status === 'completed' ? 'waiting' : task.status === 'assigned' ? 'ready' : 'waiting'}">${status}</span></div>
         <div class="meta"><span>Valor: ${money(task.amount)}</span><span>${task.candidateWorkerIds?.length > 1 ? 'Oferta enviada a várias pessoas' : 'Oferta individual'}</span></div>
         <div class="task-actions">
           ${task.status === 'offered' && !rejected ? '<button type="button" data-task-accept>Aceitar</button><button type="button" class="secondary" data-task-reject>Recusar</button>' : ''}
-          ${task.status === 'assigned' ? '<button type="button" data-task-complete>Marcar como concluída</button>' : ''}
+          ${canComplete ? '<button type="button" data-task-complete>Concluir tarefa</button>' : ''}
+          ${task.status === 'completed' && !taskPaid ? '<span class="task-result">Conclusão enviada. Aguardando pagamento.</span>' : ''}
+          ${taskPaid ? `<span class="task-result">Pago${task.paidAt ? ` em ${new Date(task.paidAt).toLocaleDateString('pt-PT')}` : ''}.</span>` : ''}
         </div>`;
       card.querySelector('[data-task-accept]')?.addEventListener('click', () => answerTask(task.id, 'accept'));
       card.querySelector('[data-task-reject]')?.addEventListener('click', () => answerTask(task.id, 'reject'));
       card.querySelector('[data-task-complete]')?.addEventListener('click', () => completeTask(task.id));
-      $('taskList').append(card);
+      target.append(card);
     });
   }
 
@@ -244,7 +252,7 @@
   }
 
   async function completeTask(id) {
-    if (!confirm('Confirmar que esta tarefa foi concluída? O valor será lançado em A Pagar.')) return;
+    if (!confirm('Confirmar que terminou esta tarefa? Depois disso, ela será enviada para A Pagar.')) return;
     try {
       await api(`/api/colaborador/tarefas/${encodeURIComponent(id)}/concluir`, { method: 'POST', body: '{}' });
       await load();

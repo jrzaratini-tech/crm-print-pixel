@@ -2131,6 +2131,7 @@
             }
 
             function taskStatusLabel(task) {
+                if (task.paymentStatus === 'paid') return `Pago${task.paidAt ? ` em ${formatarDataPadrao(task.paidAt, true)}` : ''}`;
                 if (task.status === 'completed') return 'Concluída — lançada em A Pagar';
                 if (task.status === 'cancelled') return 'Cancelada';
                 if (task.status === 'assigned') return `Aceita por ${task.assignedWorkerName || 'colaborador'}`;
@@ -2151,11 +2152,12 @@
                         </div>
                         <div class="payment-actions">
                             ${task.status === 'offered' ? `<button type="button" data-reoffer-task="${escapeHtml(task.id)}">Reenviar</button>` : ''}
-                            ${['offered', 'assigned'].includes(task.status) ? `<button type="button" data-cancel-task="${escapeHtml(task.id)}">Cancelar</button>` : `<span class="order-status ${task.status === 'completed' ? 'status-concluido' : ''}">${task.status === 'completed' ? 'A Pagar' : 'Encerrada'}</span>`}
+                            ${['offered', 'assigned'].includes(task.status) ? `<button type="button" data-cancel-task="${escapeHtml(task.id)}">Cancelar</button>` : task.status === 'completed' && task.paymentStatus !== 'paid' ? `<button type="button" data-pay-task="${escapeHtml(task.id)}">Marcar pago</button>` : `<span class="order-status ${task.paymentStatus === 'paid' ? 'status-concluido' : ''}">${task.paymentStatus === 'paid' ? 'Pago' : 'Encerrada'}</span>`}
                         </div>
                     </div>`).join('') || '<div style="color:var(--text-secondary);padding:10px">Nenhuma tarefa avulsa cadastrada.</div>';
                 productionTaskList.querySelectorAll('[data-reoffer-task]').forEach(button => button.addEventListener('click', () => openProductionTaskModal(button.dataset.reofferTask)));
                 productionTaskList.querySelectorAll('[data-cancel-task]').forEach(button => button.addEventListener('click', () => cancelProductionTask(button.dataset.cancelTask)));
+                productionTaskList.querySelectorAll('[data-pay-task]').forEach(button => button.addEventListener('click', () => markProductionTaskPaid(button.dataset.payTask)));
             }
 
             function openProductionTaskModal(taskId = '') {
@@ -2317,7 +2319,7 @@
                             <small>${isTask ? `Tarefa avulsa - ${escapeHtml(item.title || '')}` : isExtra ? `Pagamento extra - ${escapeHtml(item.description || '')}` : `${escapeHtml(order.numero || item.orderId)} - ${escapeHtml(order.cliente || 'Cliente nao encontrado')} - ${escapeHtml(item.productName || 'Servico geral')}`}</small>
                             <small>${item.paid ? `Pago em ${escapeHtml(formatarDataPadrao(item.paidAt, true))} por ${escapeHtml(item.paidBy || 'responsavel')}` : isTask ? item.done ? 'Concluida e lancada em A Pagar' : 'Tarefa aceita e em processo' : isExtra ? 'Extra aguardando pagamento' : item.done ? 'Concluido e aguardando pagamento' : `Em andamento: ${progress.done}/${progress.total} etapas`}</small>
                         </div>
-                        ${item.paid ? '<span class="order-status status-concluido">Pago</span>' : isTask && item.done ? '<span class="order-status status-pendente">Em A Pagar</span>' : isExtra ? `<button type="button" data-pay-extra="${escapeHtml(item.id)}">Marcar pago</button>` : item.done ? `<button type="button" data-pay-assignment="${escapeHtml(item.orderId)}" data-product-id="${escapeHtml(item.productId || '')}">Marcar pago</button>` : '<span class="order-status status-processamento">Em processo</span>'}
+                        ${item.paid ? '<span class="order-status status-concluido">Pago</span>' : isTask && item.done ? `<button type="button" data-pay-task="${escapeHtml(item.id)}">Marcar pago</button>` : isExtra ? `<button type="button" data-pay-extra="${escapeHtml(item.id)}">Marcar pago</button>` : item.done ? `<button type="button" data-pay-assignment="${escapeHtml(item.orderId)}" data-product-id="${escapeHtml(item.productId || '')}">Marcar pago</button>` : '<span class="order-status status-processamento">Em processo</span>'}
                     </div>`;
                 }).join('') || `<div style="color:var(--text-secondary);padding:10px;">${paymentFilter === 'paid' ? 'Nenhum pagamento registrado ainda.' : paymentFilter === 'process' ? 'Nenhum servico em processo.' : 'Nenhuma comissao concluida pendente de pagamento.'}</div>`;
                 paymentList.querySelectorAll('[data-pay-assignment]').forEach(button => {
@@ -2326,6 +2328,23 @@
                 paymentList.querySelectorAll('[data-pay-extra]').forEach(button => {
                     button.addEventListener('click', () => markExtraPaymentPaid(button.dataset.payExtra));
                 });
+                paymentList.querySelectorAll('[data-pay-task]').forEach(button => {
+                    button.addEventListener('click', () => markProductionTaskPaid(button.dataset.payTask));
+                });
+            }
+
+            async function markProductionTaskPaid(id) {
+                if (!confirm('Confirmar que esta tarefa avulsa já foi paga ao colaborador?')) return;
+                const response = await fetch(`/api/production/tasks/${encodeURIComponent(id)}/payment`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ paidBy: 'Equipe interna' })
+                });
+                const result = await response.json();
+                if (!response.ok) return alert(result.message || 'Não foi possível marcar a tarefa como paga.');
+                await carregarMetadadosProducao();
+                renderPaymentControl();
+                alert('Pagamento registrado. A tarefa foi movida para Já pagos e para o histórico do colaborador.');
             }
 
             async function markAssignmentPaid(orderId, productId) {
