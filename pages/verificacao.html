@@ -955,7 +955,12 @@
             });
             
             // Auto-refresh a cada 30 segundos
-            setInterval(carregarDados, 30000);
+            setInterval(() => {
+                if (!document.hidden) carregarDados();
+            }, 15 * 60 * 1000);
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) carregarDados();
+            });
             
             // Iniciar
             carregarDados();

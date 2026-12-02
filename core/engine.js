@@ -212,7 +212,7 @@ document.addEventListener('DOMContentLoaded', () => {
         console.log("📊 Página READ detectada - Configurando sistema de dados do Firebase");
         
         // Verificar se esta página já tem seu próprio sistema de atualização
-        const paginasComSistemaProprio = ['pedidos', 'orcamentos', 'vendas', 'despesas'];
+        const paginasComSistemaProprio = ['pedidos', 'orcamentos', 'vendas', 'despesas', 'dashboard', 'contabilidade', 'verificacao', 'ordem_producao', 'a-receber'];
         const temSistemaProprio = paginasComSistemaProprio.some(pagina => 
             pageId.includes(pagina) || window.location.pathname.includes(pagina)
         );
@@ -277,8 +277,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 solicitarDados();
             });
 
-            // Auto-refresh a cada 10 segundos APENAS para páginas genéricas
-            setInterval(solicitarDados, 10000);
+            // Evita reler toda a coleção enquanto a página está inativa.
+            setInterval(() => {
+                if (!document.hidden) solicitarDados();
+            }, 15 * 60 * 1000);
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) solicitarDados();
+            });
             
             // Carregar dados iniciais
             solicitarDados();

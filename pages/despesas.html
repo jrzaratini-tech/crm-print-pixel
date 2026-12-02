@@ -1956,8 +1956,13 @@
                 }
             });
             
-            // Auto-refresh a cada 30 segundos
-            setInterval(carregarDespesas, 30000);
+            // Atualiza apenas quando a página está em uso.
+            setInterval(() => {
+                if (!document.hidden) carregarDespesas();
+            }, 15 * 60 * 1000);
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) carregarDespesas();
+            });
             
             // ============================================
             // INICIALIZAÇÃO

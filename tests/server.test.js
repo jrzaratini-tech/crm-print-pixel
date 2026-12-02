@@ -1920,6 +1920,27 @@ test('salva, consulta com filtro por id e exclui registro', async () => {
   assert.equal(afterDelete.body.count, 0);
 });
 
+test('consulta por schema preserva filtros, ordenação e limite', async () => {
+  const prefix = `query-schema-${Date.now()}`;
+  const records = [
+    { id: `${prefix}-old`, schema: 'pedido', timestamp: '2026-01-01T00:00:00.000Z', deleted: false, payload: { cliente: prefix, status: 'pendente' } },
+    { id: `${prefix}-new`, schema: 'pedido', timestamp: '2026-02-01T00:00:00.000Z', deleted: false, payload: { cliente: prefix, status: 'pendente' } },
+    { id: `${prefix}-other`, schema: 'despesa', timestamp: '2026-03-01T00:00:00.000Z', deleted: false, payload: { cliente: prefix, status: 'pendente' } },
+    { id: `${prefix}-deleted`, schema: 'pedido', timestamp: '2026-04-01T00:00:00.000Z', deleted: true, payload: { cliente: prefix, status: 'pendente' } }
+  ];
+  try {
+    for (const record of records) await db.collection('events').doc(record.id).set(record);
+    const filtered = await post('/api/database/query', { schema: 'pedido', filters: { 'payload.cliente': prefix, 'payload.status': 'pendente' }, limit: 1 });
+    assert.equal(filtered.response.status, 200);
+    assert.equal(filtered.body.count, 1);
+    assert.deepEqual(filtered.body.events.map(event => event.id), [`${prefix}-new`]);
+    const all = await post('/api/database/query', { schema: 'all', filters: { 'payload.cliente': prefix }, limit: 10 });
+    assert.deepEqual(all.body.events.map(event => event.id), [`${prefix}-other`, `${prefix}-new`, `${prefix}-old`]);
+  } finally {
+    for (const record of records) await db.collection('events').doc(record.id).delete();
+  }
+});
+
 test('consulta devolve sempre o ID canónico do documento em registos legados', async () => {
   const canonicalId = `pedido-canonical-${Date.now()}`;
   await db.collection('events').doc(canonicalId).set({

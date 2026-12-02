@@ -20,6 +20,15 @@ function createMemoryDb() {
     const parent = parts.reduce((current, part) => current[part] ||= {}, target);
     parent[last] = value;
   };
+  const queryFor = (records, predicates = []) => ({
+    get: async () => snapshotFor(new Map(Array.from(records.entries()).filter(([, data]) =>
+      predicates.every(([field, expected]) => field.split('.').reduce((value, part) => value?.[part], data) === expected)
+    ))),
+    where: (field, operator, expected) => {
+      if (operator !== '==') throw new Error(`Operador de consulta não suportado em memória: ${operator}`);
+      return queryFor(records, [...predicates, [field, expected]]);
+    }
+  });
 
   return {
     collection: name => {
@@ -31,6 +40,7 @@ function createMemoryDb() {
           return { id };
         },
         get: async () => snapshotFor(records),
+        where: (field, operator, expected) => queryFor(records).where(field, operator, expected),
         doc: id => ({
           create: async data => {
             if (records.has(id)) {

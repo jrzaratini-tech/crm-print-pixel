@@ -1952,7 +1952,18 @@
                 criarGraficos();
                 configurarEventListeners();
                 carregarNotificacoes();
-                setInterval(carregarNotificacoes, 30000);
+                setInterval(() => {
+                    if (!document.hidden) carregarNotificacoes();
+                }, 30000);
+                setInterval(() => {
+                    if (!document.hidden) solicitarTodosDadosAoCore();
+                }, 15 * 60 * 1000);
+                document.addEventListener('visibilitychange', () => {
+                    if (!document.hidden) {
+                        carregarNotificacoes();
+                        solicitarTodosDadosAoCore();
+                    }
+                });
                 
                 // Solicitar dados ao Core
                 solicitarTodosDadosAoCore();

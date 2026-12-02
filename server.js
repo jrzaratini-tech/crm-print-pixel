@@ -8465,7 +8465,7 @@ app.get('/api/importacao-fiscal/check', async (req, res) => {
 });
 
 async function materializeRecurringExpenses(referenceDate = new Date()) {
-  const snapshot = await db.collection('events').get();
+  const snapshot = await db.collection('events').where('schema', '==', 'despesa_recorrente').get();
   const today = RECURRING_EXPENSES.localDateParts(referenceDate);
   const created = [];
 
@@ -8513,7 +8513,7 @@ async function recurringExpenseRecord(id) {
 app.get('/api/recurring-expenses', async (req, res) => {
   try {
     const generated = await materializeRecurringExpenses();
-    const snapshot = await db.collection('events').get();
+    const snapshot = await db.collection('events').where('schema', '==', 'despesa_recorrente').get();
     const recurringExpenses = snapshot.docs
       .map(doc => ({ id: doc.id, ...doc.data() }))
       .filter(record => !record.deleted && record.schema === 'despesa_recorrente')
@@ -8689,7 +8689,10 @@ app.post('/api/database/query', async (req, res) => {
 
     if (schema === 'despesa' || schema === 'all') await materializeRecurringExpenses();
     const limit = normalizeLimit(req.body && req.body.limit);
-    const snapshot = await db.collection('events').get();
+    const query = schema === 'all'
+      ? db.collection('events')
+      : db.collection('events').where('schema', '==', schema);
+    const snapshot = await query.get();
     const events = [];
     snapshot.forEach(doc => {
       const data = doc.data();
