@@ -5,7 +5,7 @@ const ORDER_EMAIL = require('../core/order-email.js');
 
 process.env.CRM_SMTP_HOST = 'smtp.example.test';
 process.env.CRM_SMTP_PORT = '587';
-process.env.CRM_SMTP_USER = 'contato@printpixel.com';
+process.env.CRM_SMTP_USER = 'financeiro@printpixel.pt';
 process.env.CRM_SMTP_PASSWORD = 'test-password';
 const sent = [];
 let failNext = false;
