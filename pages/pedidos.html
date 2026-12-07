@@ -425,7 +425,10 @@
             background: var(--info-color);
         }
         
-        .pedido-card.concluido::before {
+        .pedido-card.concluido::before,
+        .pedido-card.pronto_levantamento::before,
+        .pedido-card.entregue::before,
+        .pedido-card.avaliacao_google::before {
             background: var(--success-color);
         }
         
@@ -1370,7 +1373,7 @@
                 const total = todosPedidos.length;
                 const pendentes = todosPedidos.filter(p => p.status === 'pendente').length;
                 const processamento = todosPedidos.filter(p => p.status === 'processamento').length;
-                const concluidos = todosPedidos.filter(p => ['concluido', 'pronto_levantamento'].includes(p.status)).length;
+                const concluidos = todosPedidos.filter(p => ['concluido', 'pronto_levantamento', 'entregue', 'avaliacao_google'].includes(p.status)).length;
                 
                 console.log(`📊 Contadores: Total=${total}, Pendentes=${pendentes}, Processamento=${processamento}, Concluídos=${concluidos}`);
                 
@@ -1387,7 +1390,9 @@
                 
                 // Aplicar filtro de status
                 if (filtroAtual !== 'all') {
-                    pedidosFiltrados = pedidosFiltrados.filter(p => p.status === filtroAtual);
+                    pedidosFiltrados = pedidosFiltrados.filter(p => filtroAtual === 'concluido'
+                        ? ['concluido', 'pronto_levantamento', 'entregue', 'avaliacao_google'].includes(p.status)
+                        : p.status === filtroAtual);
                 }
 
                 if (canalAtual !== 'all') {
@@ -1640,6 +1645,7 @@
                                 <option value="pronto_levantamento" ${pedido.status === 'pronto_levantamento' ? 'selected' : ''}>Pronto para levantamento</option>
                                 <option value="enviado" ${pedido.status === 'enviado' ? 'selected' : ''}>Enviado</option>
                                 <option value="entregue" ${pedido.status === 'entregue' ? 'selected' : ''}>Entregue</option>
+                                <option value="avaliacao_google" ${pedido.status === 'avaliacao_google' ? 'selected' : ''}>Avalie-nos no Google</option>
                                 <option value="cancelado" ${pedido.status === 'cancelado' ? 'selected' : ''}>Cancelado</option>
                             </select>
                         </div>
@@ -1852,6 +1858,7 @@ body { padding: 7mm; }
                         case 'pronto_levantamento': return { texto: 'Pronto para levantamento', classe: 'status-concluido' };
                         case 'enviado': return { texto: 'Enviado', classe: 'status-processamento' };
                         case 'entregue': return { texto: 'Entregue', classe: 'status-concluido' };
+                        case 'avaliacao_google': return { texto: 'Avalie-nos no Google', classe: 'status-concluido' };
                         case 'cancelado': return { texto: 'Cancelado', classe: 'status-pendente' };
                         default: return { texto: status, classe: '' };
                     }
@@ -2087,7 +2094,7 @@ body { padding: 7mm; }
                 const sendButton = document.getElementById('orderNotifySend');
                 const silentButton = document.getElementById('orderNotifySilent');
                 const cancelButton = document.getElementById('orderNotifyCancel');
-                const labels = { pendente:'Pendente', aceite:'Aceite', processamento:'Em processamento', concluido:'Concluído', pronto_levantamento:'Pronto para levantamento', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado' };
+                const labels = { pendente:'Pendente', aceite:'Aceite', processamento:'Em processamento', concluido:'Concluído', pronto_levantamento:'Pronto para levantamento', enviado:'Enviado', entregue:'Entregue', avaliacao_google:'Avalie-nos no Google', cancelado:'Cancelado' };
                 const settings = await fetch('/api/orders/notification-settings').then(response => response.json()).catch(() => ({ configured:false }));
                 title.textContent = apenasEmail ? 'Notificar cliente' : 'Atualizar estado do pedido';
                 summary.textContent = `Pedido ${pedido.numero}: ${apenasEmail ? labels[pedido.status] : `${labels[pedido.status]} → ${labels[novoStatus]}`}.`;

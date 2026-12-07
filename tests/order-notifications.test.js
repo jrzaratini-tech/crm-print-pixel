@@ -29,6 +29,12 @@ test('modelo de email valida o destinatário e escapa dados do pedido', () => {
   assert.match(message.html, /Ver no Google Maps/);
   const otherStatus = ORDER_EMAIL.composeOrderStatusEmail({ numero: 'PP-1' }, 'aceite');
   assert.doesNotMatch(otherStatus.text, /Local de levantamento/);
+  const review = ORDER_EMAIL.composeOrderStatusEmail({ numero: 'PP-1', cliente: 'Ana' }, 'avaliacao_google');
+  assert.match(review.subject, /Avalie-nos no Google/);
+  assert.match(review.text, /1 a 5 estrelas e deixar um comentário/);
+  assert.match(review.html, /☆ ☆ ☆ ☆ ☆/);
+  assert.match(review.html, /Avaliar no Google/);
+  assert.match(review.html, /search\.google\.com\/local\/writereview\?placeid=ChIJY8xSxwFlJA0ReQ-tByjkD0s/);
 });
 
 test('operador escolhe notificar ao mudar estado e pode reenviar o estado atual', async () => {
@@ -92,6 +98,16 @@ test('operador escolhe notificar ao mudar estado e pode reenviar o estado atual'
     const processed = await post(`/api/integration-jobs/${jobId}/process`, {});
     assert.equal(processed.body.job.status, 'succeeded');
     assert.equal(sent.length, 4);
+
+    const delivered = await post(`/api/orders/${id}/status`, { status: 'entregue', notifyCustomer: false });
+    assert.equal(delivered.status, 200);
+    const reviewInvite = await post(`/api/orders/${id}/status`, { status: 'avaliacao_google', notifyCustomer: true });
+    assert.equal(reviewInvite.status, 200);
+    assert.equal(reviewInvite.body.notification.status, 'sent');
+    assert.equal((await db.collection('events').doc(id).get()).data().payload.status, 'avaliacao_google');
+    assert.equal(sent.length, 5);
+    assert.equal(sent[4].to, 'ana@example.com');
+    assert.match(sent[4].html, /Avaliar no Google/);
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

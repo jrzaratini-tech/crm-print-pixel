@@ -16,6 +16,7 @@ test('valida HMAC Shopify sobre o corpo bruto e domínio oficial', () => {
 test('sincroniza apenas mudanças de estado de pedidos Shopify com ID válido', () => {
   const previous = { source: 'shopify', externalOrderId: '123', status: 'pendente' };
   assert.deepEqual(SHOPIFY.crmStatusSync(previous, { ...previous, status: 'processamento' }), { externalOrderId: '123', status: 'processamento' });
+  assert.deepEqual(SHOPIFY.crmStatusSync(previous, { ...previous, status: 'avaliacao_google' }), { externalOrderId: '123', status: 'avaliacao_google' });
   assert.equal(SHOPIFY.crmStatusSync(previous, { ...previous }), null);
   assert.equal(SHOPIFY.crmStatusSync(previous, { ...previous, source: 'manual', origem: 'manual', status: 'processamento' }), null);
   assert.equal(SHOPIFY.crmStatusSync(previous, { ...previous, externalOrderId: '123/evil', status: 'processamento' }), null);

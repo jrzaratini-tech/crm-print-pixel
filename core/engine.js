@@ -538,7 +538,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const totalPedidos = pedidos.length;
         const pendentesPedidos = pedidos.filter(p => p.payload.status === 'pendente').length;
         const processamentoPedidos = pedidos.filter(p => p.payload.status === 'processamento').length;
-        const concluidosPedidos = pedidos.filter(p => ['concluido', 'pronto_levantamento'].includes(p.payload.status)).length;
+        const concluidosPedidos = pedidos.filter(p => ['concluido', 'pronto_levantamento', 'entregue', 'avaliacao_google'].includes(p.payload.status)).length;
         
         const totalOrcamentos = orcamentos.length;
         const pendentesOrcamentos = orcamentos.filter(o => o.payload.status === 'pendente').length;

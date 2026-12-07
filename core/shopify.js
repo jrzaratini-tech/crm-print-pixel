@@ -328,7 +328,7 @@ function toCrmOrder(order = {}, mappings = new Map(), options = {}) {
   };
 }
 
-const CRM_ORDER_STATUSES = new Set(['pendente', 'aceite', 'processamento', 'concluido', 'pronto_levantamento', 'enviado', 'entregue', 'cancelado']);
+const CRM_ORDER_STATUSES = new Set(['pendente', 'aceite', 'processamento', 'concluido', 'pronto_levantamento', 'enviado', 'entregue', 'avaliacao_google', 'cancelado']);
 
 function crmStatusSync(previous = {}, next = {}) {
   if (String(next.source || next.origem || '').toLowerCase() !== 'shopify') return null;

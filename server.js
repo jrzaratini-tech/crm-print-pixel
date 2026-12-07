@@ -4158,7 +4158,7 @@ async function shopifyGraphql(query, variables = {}) {
 const SHOPIFY_CRM_STATUS_TAGS = {
   pendente: 'CRM: Pendente', aceite: 'CRM: Aceite', processamento: 'CRM: Em processamento',
   concluido: 'CRM: Concluído', pronto_levantamento: 'CRM: Pronto para levantamento', enviado: 'CRM: Enviado',
-  entregue: 'CRM: Entregue', cancelado: 'CRM: Cancelado'
+  entregue: 'CRM: Entregue', avaliacao_google: 'CRM: Avaliação solicitada', cancelado: 'CRM: Cancelado'
 };
 
 function orderEmailConfigured() {
@@ -5621,7 +5621,7 @@ const CRM_AI_TOOLS = [
         installation_value: { type: ['number', 'null'], minimum: 0 }, installation_vat_applicable: { type: ['boolean', 'null'] },
         vies_status: { type: ['string', 'null'], enum: ['not_checked', 'valid', 'invalid', 'unavailable', 'not_applicable', null] },
         transport_evidence: { type: ['boolean', 'null'] }, notes: { type: ['string', 'null'] },
-        status: { type: ['string', 'null'], description: 'pendente, aceite, processamento, concluido, pronto_levantamento, enviado, entregue ou cancelado.' },
+        status: { type: ['string', 'null'], description: 'pendente, aceite, processamento, concluido, pronto_levantamento, enviado, entregue, avaliacao_google ou cancelado.' },
         products: {
           type: ['array', 'null'], maxItems: 30,
           items: {
