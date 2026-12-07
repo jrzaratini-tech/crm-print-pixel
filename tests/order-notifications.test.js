@@ -24,6 +24,11 @@ test('modelo de email valida o destinatário e escapa dados do pedido', () => {
   assert.match(message.subject, /Pronto para levantamento/);
   assert.match(message.html, /&lt;script&gt;/);
   assert.doesNotMatch(message.html, /<script>/);
+  assert.match(message.text, /Rua Francisco Alexandre Ferreira, 207 R\/C, 4400-469 Vila Nova de Gaia/);
+  assert.match(message.text, /09:00–14:00 e 15:00–18:00/);
+  assert.match(message.html, /Ver no Google Maps/);
+  const otherStatus = ORDER_EMAIL.composeOrderStatusEmail({ numero: 'PP-1' }, 'aceite');
+  assert.doesNotMatch(otherStatus.text, /Local de levantamento/);
 });
 
 test('operador escolhe notificar ao mudar estado e pode reenviar o estado atual', async () => {

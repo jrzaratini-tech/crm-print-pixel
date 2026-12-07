@@ -14,7 +14,7 @@ const STATUS_MESSAGES = Object.freeze({
   aceite: 'O seu pedido foi aceite. Estamos a preparar a produção e avisaremos quando avançar para a próxima etapa.',
   processamento: 'O seu pedido foi aceite e já está em produção. Avisaremos quando estiver pronto.',
   concluido: 'A produção do seu pedido foi concluída. Entraremos em contacto com os próximos passos de entrega ou levantamento.',
-  pronto_levantamento: 'O seu pedido está pronto para levantamento. Pode recolhê-lo na loja durante o horário de atendimento.',
+  pronto_levantamento: 'O seu pedido está pronto para levantamento. Pode recolhê-lo na nossa loja durante o horário indicado abaixo.',
   enviado: 'O seu pedido foi enviado. Avisaremos quando a entrega estiver concluída.',
   entregue: 'O seu pedido foi entregue. Obrigado por escolher a Print Pixel Studio.',
   cancelado: 'O seu pedido foi cancelado. Se tiver alguma dúvida, responda a este email.'
@@ -35,8 +35,14 @@ function composeOrderStatusEmail(order = {}, status = '') {
   const firstName = String(order.cliente || '').trim().split(/\s+/)[0].slice(0, 80);
   const greeting = firstName ? `Olá ${firstName},` : 'Olá,';
   const subject = `${STATUS_LABELS[status]} · Pedido ${number} | Print Pixel Studio`;
-  const text = `${greeting}\n\n${STATUS_MESSAGES[status]}\n\nPedido: ${number}\nEstado: ${STATUS_LABELS[status]}\n\nSe tiver alguma dúvida, responda a este email.\n\nPrint Pixel Studio`;
-  const html = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#17212b;line-height:1.6"><h1 style="color:#0a7892;font-size:24px">${escapeHtml(STATUS_LABELS[status])}</h1><p>${escapeHtml(greeting)}</p><p>${escapeHtml(STATUS_MESSAGES[status])}</p><p><strong>Pedido:</strong> ${escapeHtml(number)}<br><strong>Estado:</strong> ${escapeHtml(STATUS_LABELS[status])}</p><p>Se tiver alguma dúvida, responda a este email.</p><p style="border-top:1px solid #d5e0e5;padding-top:16px">Print Pixel Studio</p></div>`;
+  const pickup = status === 'pronto_levantamento';
+  const pickupAddress = 'Rua Francisco Alexandre Ferreira, 207 R/C, 4400-469 Vila Nova de Gaia';
+  const pickupHours = 'Segunda a sexta-feira: 09:00–14:00 e 15:00–18:00. Sábado e domingo: encerrado.';
+  const pickupMapUrl = 'https://www.google.com/maps/search/?api=1&query=Rua+Francisco+Alexandre+Ferreira+207+4400-469+Vila+Nova+de+Gaia';
+  const pickupText = pickup ? `\n\nLocal de levantamento: Print Pixel Studio\n${pickupAddress}\nHorário de levantamento: ${pickupHours}\nVer no Google Maps: ${pickupMapUrl}\nEm feriados, confirme o horário antes de se deslocar.` : '';
+  const pickupHtml = pickup ? `<p><strong>Local de levantamento</strong><br>Print Pixel Studio<br>${escapeHtml(pickupAddress)}<br><a href="${pickupMapUrl}">Ver no Google Maps</a></p><p><strong>Horário de levantamento</strong><br>${escapeHtml(pickupHours)}<br><small>Em feriados, confirme o horário antes de se deslocar.</small></p>` : '';
+  const text = `${greeting}\n\n${STATUS_MESSAGES[status]}\n\nPedido: ${number}\nEstado: ${STATUS_LABELS[status]}${pickupText}\n\nSe tiver alguma dúvida, responda a este email.\n\nPrint Pixel Studio`;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#17212b;line-height:1.6"><h1 style="color:#0a7892;font-size:24px">${escapeHtml(STATUS_LABELS[status])}</h1><p>${escapeHtml(greeting)}</p><p>${escapeHtml(STATUS_MESSAGES[status])}</p><p><strong>Pedido:</strong> ${escapeHtml(number)}<br><strong>Estado:</strong> ${escapeHtml(STATUS_LABELS[status])}</p>${pickupHtml}<p>Se tiver alguma dúvida, responda a este email.</p><p style="border-top:1px solid #d5e0e5;padding-top:16px">Print Pixel Studio</p></div>`;
   return { subject, text, html };
 }
 
