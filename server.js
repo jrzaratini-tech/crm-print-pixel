@@ -15,6 +15,8 @@ const ENTITY_LINKS = require('./core/entity-links.js');
 const TECHNICAL_RECIPES = require('./core/technical-recipes.js');
 const INTEGRATION_QUEUE = require('./core/integration-queue.js');
 const SHOPIFY = require('./core/shopify.js');
+const ORDER_EMAIL = require('./core/order-email.js');
+const nodemailer = require('nodemailer');
 const AI_MANAGER = require('./core/ai-manager.js');
 const LEARNING = require('./core/learning.js');
 const SCHEDULING = require('./core/scheduling.js');
@@ -80,6 +82,11 @@ const SHOPIFY_ADMIN_ACCESS_TOKEN = process.env.SHOPIFY_ADMIN_ACCESS_TOKEN || '';
 const SHOPIFY_CLIENT_ID = process.env.SHOPIFY_CLIENT_ID || '';
 const SHOPIFY_CLIENT_SECRET = process.env.SHOPIFY_CLIENT_SECRET || '';
 const SHOPIFY_API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-10';
+const CRM_SMTP_HOST = String(process.env.CRM_SMTP_HOST || '').trim();
+const CRM_SMTP_PORT = Number(process.env.CRM_SMTP_PORT || 587);
+const CRM_SMTP_USER = String(process.env.CRM_SMTP_USER || '').trim();
+const CRM_SMTP_PASSWORD = String(process.env.CRM_SMTP_PASSWORD || '');
+const CRM_EMAIL_FROM = String(process.env.CRM_EMAIL_FROM || 'Print Pixel Studio <contato@printpixel.com>').trim();
 const SHOPIFY_RECOVERY_LOOKBACK_HOURS = Math.max(24, Number(process.env.SHOPIFY_RECOVERY_LOOKBACK_HOURS || 72));
 const FIREBASE_BACKUP_BUCKET = String(process.env.FIREBASE_BACKUP_BUCKET || '').trim();
 const BACKUP_STATE_DOC = db.collection('system_state').doc('backup');
@@ -3922,6 +3929,12 @@ async function processShopifyJob(id, workerId = 'shopify-worker') {
   if (!claimed) return current;
   await INTEGRATION_JOBS_COLLECTION.doc(claimed.id).set(claimed);
   try {
+    if (claimed.operation === 'crm_order_status') {
+      const result = await syncCrmOrderStatusToShopify(claimed);
+      const succeeded = INTEGRATION_QUEUE.succeed(claimed, result);
+      await INTEGRATION_JOBS_COLLECTION.doc(succeeded.id).set(succeeded);
+      return succeeded;
+    }
     const eventId = text(claimed.payload?.eventId, 200);
     const eventSnapshot = eventId ? await db.collection('integration_events').doc(eventId).get() : null;
     if (!eventSnapshot?.exists) throw new Error('Evento Shopify associado não foi encontrado.');
@@ -3951,6 +3964,9 @@ async function processShopifyJob(id, workerId = 'shopify-worker') {
     const existingSnapshot = await db.collection('events').doc(crmOrderId).get();
     const existingEvent = existingSnapshot.exists ? existingSnapshot.data() : {};
     let payload = SHOPIFY.toCrmOrder(order, mappings, { now });
+    if (existingEvent.schema === 'pedido' && existingEvent.payload?.status) {
+      payload.status = existingEvent.payload.status;
+    }
     payload = await bindTechnicalRecipeSnapshots('pedido', payload, existingEvent.payload || {});
     const savedEvent = ENTITY_LINKS.normalizeEvent(crmOrderId, {
       ...existingEvent,
@@ -4137,6 +4153,161 @@ async function shopifyGraphql(query, variables = {}) {
   const data = await response.json();
   if (!response.ok || data.errors?.length) throw new Error(data.errors?.[0]?.message || `Shopify respondeu com HTTP ${response.status}.`);
   return data.data;
+}
+
+const SHOPIFY_CRM_STATUS_TAGS = {
+  pendente: 'CRM: Pendente', aceite: 'CRM: Aceite', processamento: 'CRM: Em processamento',
+  concluido: 'CRM: Concluído', pronto_levantamento: 'CRM: Pronto para levantamento', enviado: 'CRM: Enviado',
+  entregue: 'CRM: Entregue', cancelado: 'CRM: Cancelado'
+};
+
+function orderEmailConfigured() {
+  return Boolean(CRM_SMTP_HOST && Number.isInteger(CRM_SMTP_PORT) && CRM_SMTP_PORT > 0 && CRM_SMTP_PORT <= 65535 && CRM_SMTP_USER && CRM_SMTP_PASSWORD && CRM_EMAIL_FROM);
+}
+
+let orderMailTransport;
+function getOrderMailTransport() {
+  if (!orderEmailConfigured()) throw new Error('Configure o SMTP do CRM antes de enviar emails aos clientes.');
+  if (!orderMailTransport) orderMailTransport = nodemailer.createTransport({
+    host: CRM_SMTP_HOST, port: CRM_SMTP_PORT, secure: CRM_SMTP_PORT === 465,
+    requireTLS: CRM_SMTP_PORT !== 465, auth: { user: CRM_SMTP_USER, pass: CRM_SMTP_PASSWORD },
+    connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000
+  });
+  return orderMailTransport;
+}
+
+function orderNotificationRecipient(payload = {}, override = '') {
+  return ORDER_EMAIL.validEmail(override || payload.email || payload.emailCliente);
+}
+
+async function processOrderEmailJob(id) {
+  const ref = INTEGRATION_JOBS_COLLECTION.doc(id);
+  let claimed;
+  if (typeof db.runTransaction === 'function') {
+    claimed = await db.runTransaction(async transaction => {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists) throw new Error('Tarefa de email não encontrada.');
+      const current = { id, ...snapshot.data() };
+      const next = INTEGRATION_QUEUE.claim(current, { workerId: 'order-email', leaseSeconds: 120 });
+      if (next) transaction.set(ref, next);
+      return next;
+    });
+  } else {
+    const current = await integrationJobById(id);
+    if (!current) throw new Error('Tarefa de email não encontrada.');
+    claimed = INTEGRATION_QUEUE.claim(current, { workerId: 'order-email', leaseSeconds: 120 });
+    if (claimed) await ref.set(claimed);
+  }
+  if (!claimed) return (await integrationJobById(id));
+  try {
+    const { orderId, status, recipient, number, customer } = claimed.payload;
+    const snapshot = await db.collection('events').doc(orderId).get();
+    const currentOrder = snapshot.exists ? snapshot.data() : null;
+    let result;
+    if (!currentOrder || currentOrder.deleted || currentOrder.schema !== 'pedido' || currentOrder.payload?.status !== status) {
+      result = { outcome: 'superseded' };
+    } else {
+      const message = ORDER_EMAIL.composeOrderStatusEmail({ numero: number, cliente: customer }, status);
+      const sent = await getOrderMailTransport().sendMail({
+        from: CRM_EMAIL_FROM, replyTo: CRM_EMAIL_FROM, to: recipient,
+        subject: message.subject, text: message.text, html: message.html
+      });
+      result = { outcome: 'accepted_by_smtp', recipient, status, messageId: String(sent.messageId || '').slice(0, 200) };
+    }
+    const succeeded = INTEGRATION_QUEUE.succeed(claimed, result);
+    await ref.set(succeeded);
+    return succeeded;
+  } catch (error) {
+    await ref.set(INTEGRATION_QUEUE.fail(claimed, error));
+    throw error;
+  }
+}
+
+async function queueOrderStatusEmail(orderId, payload, recipient, now = new Date().toISOString()) {
+  const job = INTEGRATION_QUEUE.normalizeJob({
+    source: 'order_email', operation: 'status_notification',
+    idempotencyKey: `${orderId}:${payload.status}:${now}:${crypto.randomUUID()}`,
+    correlationId: orderId,
+    payload: { orderId, status: payload.status, recipient, number: text(payload.numero || orderId, 100), customer: text(payload.cliente, 100) }
+  }, { now });
+  await INTEGRATION_JOBS_COLLECTION.doc(job.id).set(job);
+  const completed = await processOrderEmailJob(job.id).catch(error => {
+    console.error(`Falha ao enviar email do pedido ${orderId}:`, error.message);
+    return null;
+  });
+  return { status: completed?.result?.outcome === 'accepted_by_smtp' ? 'sent' : 'queued', jobId: job.id };
+}
+
+async function runOrderEmailQueue(limit = 10) {
+  if (!orderEmailConfigured()) return;
+  const snapshot = await INTEGRATION_JOBS_COLLECTION.get();
+  const now = new Date().toISOString();
+  const jobs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+    .filter(job => job.source === 'order_email' && (INTEGRATION_QUEUE.isRunnable(job, now) || (job.status === 'processing' && new Date(job.leaseUntil || 0) <= new Date(now))))
+    .sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0)).slice(0, limit);
+  for (const job of jobs) {
+    try {
+      if (job.status === 'processing') {
+        const pending = INTEGRATION_QUEUE.normalizeJob({ ...job, status: 'pending', workerId: '', leaseUntil: '', nextAttemptAt: now }, { id: job.id, now });
+        if (typeof db.runTransaction === 'function') {
+          await db.runTransaction(async transaction => {
+            const ref = INTEGRATION_JOBS_COLLECTION.doc(job.id);
+            const current = await transaction.get(ref);
+            if (current.exists && current.data().status === 'processing' && new Date(current.data().leaseUntil || 0) <= new Date(now)) transaction.set(ref, pending);
+          });
+        } else {
+          await INTEGRATION_JOBS_COLLECTION.doc(job.id).set(pending);
+        }
+      }
+      await processOrderEmailJob(job.id);
+    }
+    catch (error) { console.error(`Falha na tarefa de email ${job.id}:`, error.message); }
+  }
+}
+
+async function syncCrmOrderStatusToShopify(job) {
+  const { crmOrderId, externalOrderId, status } = job.payload || {};
+  const snapshot = await db.collection('events').doc(crmOrderId).get();
+  const order = snapshot.exists ? snapshot.data() : null;
+  if (!order || order.deleted || order.schema !== 'pedido' ||
+      String(order.payload?.status || '').toLowerCase() !== status ||
+      String(order.payload?.externalOrderId || order.payload?.shopifyOrderId || '') !== externalOrderId) {
+    return { outcome: 'superseded' };
+  }
+  const orderGid = `gid://shopify/Order/${externalOrderId}`;
+  const removedTags = Object.values(SHOPIFY_CRM_STATUS_TAGS).filter(tag => tag !== SHOPIFY_CRM_STATUS_TAGS[status]);
+  const mutation = `mutation SyncCrmOrderStatus($id:ID!,$remove:[String!]!,$add:[String!]!,$metafields:[MetafieldsSetInput!]!){tagsRemove(id:$id,tags:$remove){userErrors{message}} metafieldsSet(metafields:$metafields){userErrors{message}} tagsAdd(id:$id,tags:$add){node{id} userErrors{message}}}`;
+  const result = await shopifyGraphql(mutation, {
+    id: orderGid, remove: removedTags, add: [SHOPIFY_CRM_STATUS_TAGS[status]],
+    metafields: [{ ownerId: orderGid, namespace: 'crm', key: 'order_status', type: 'single_line_text_field', value: status }]
+  });
+  for (const key of ['tagsRemove', 'metafieldsSet', 'tagsAdd']) {
+    const errors = result?.[key]?.userErrors || [];
+    if (errors.length) throw new Error(`Shopify ${key}: ${errors.map(item => item.message).join('; ')}`);
+  }
+  if (!result?.tagsAdd?.node?.id) throw new Error('A Shopify não confirmou a atualização do pedido.');
+  return { outcome: 'status_synced', externalOrderId, status };
+}
+
+async function queueCrmOrderStatusSync(recordId, before, after, now = new Date().toISOString()) {
+  if (before?.schema !== 'pedido' || recordId !== `shopify-order-${before.payload?.externalOrderId || before.payload?.shopifyOrderId}`) return null;
+  const transition = SHOPIFY.crmStatusSync(before.payload, after.payload);
+  if (!transition) return null;
+  try {
+    const job = INTEGRATION_QUEUE.normalizeJob({
+      source: 'shopify', operation: 'crm_order_status', idempotencyKey: `${recordId}:${now}:${crypto.randomUUID()}`,
+      correlationId: transition.externalOrderId, payload: { crmOrderId: recordId, ...transition }
+    }, { now });
+    await INTEGRATION_JOBS_COLLECTION.doc(job.id).set(job);
+    const completed = await processShopifyJob(job.id, `crm:${recordId}`).catch(error => {
+      console.error(`Falha na sincronização Shopify do pedido ${recordId}:`, error.message);
+      return null;
+    });
+    return { status: completed?.status === 'succeeded' ? 'synced' : 'queued', jobId: job.id };
+  } catch (error) {
+    console.error(`Falha ao criar tarefa Shopify do pedido ${recordId}:`, error.message);
+    return { status: 'failed', message: 'Pedido guardado no CRM; não foi possível agendar a sincronização Shopify.' };
+  }
 }
 
 async function ensureShopifyWebhookSubscriptions(callbackUrl) {
@@ -4662,7 +4833,10 @@ app.post('/api/integration-jobs/:id/cancel', requireCrmPermission('integrations.
 
 app.post('/api/integration-jobs/:id/process', requireCrmPermission('integrations.manage'), async (req, res) => {
   try {
-    const job = await processShopifyJob(req.params.id, `manual:${recipeActor(req)}`);
+    const current = await integrationJobById(req.params.id);
+    const job = current?.source === 'order_email'
+      ? await processOrderEmailJob(req.params.id)
+      : await processShopifyJob(req.params.id, `manual:${recipeActor(req)}`);
     res.json({ success: true, job: sanitizeForResponse(job) });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message || 'Não foi possível processar a tarefa.' });
@@ -4671,6 +4845,8 @@ app.post('/api/integration-jobs/:id/process', requireCrmPermission('integrations
 
 const shopifyQueueTimer = setInterval(() => runShopifyQueue().catch(error => console.error('Erro na fila Shopify:', error.message)), 15 * 1000);
 shopifyQueueTimer.unref?.();
+const orderEmailQueueTimer = setInterval(() => runOrderEmailQueue().catch(error => console.error('Erro na fila de emails:', error.message)), 15 * 1000);
+orderEmailQueueTimer.unref?.();
 
 function databaseSchemaPermission(schema, write = false) {
   const normalized = String(schema || '').toLowerCase();
@@ -4700,6 +4876,7 @@ function apiPermissionForRequest(req) {
   if (pathName.startsWith('/learning/')) return write ? 'system.manage' : 'management.read';
   if (pathName.startsWith('/mobile/inbox') || pathName.startsWith('/importacao-fiscal') || pathName.startsWith('/upload/')) return write ? 'fiscal.write' : 'fiscal.read';
   if (pathName.startsWith('/rotulos/')) return write ? 'orders.write' : 'orders.read';
+  if (pathName.startsWith('/orders/')) return write ? 'orders.write' : 'orders.read';
   if (pathName === '/database/query') return databaseSchemaPermission(req.body?.schema || 'all', false);
   if (pathName === '/database/stats') return 'dashboard.read';
   if (pathName === '/database/commit') return databaseSchemaPermission(req.body?.schema, true);
@@ -4712,6 +4889,80 @@ app.use('/api', (req, res, next) => {
   const permission = apiPermissionForRequest(req);
   if (!permission || ADMIN_ACCESS.hasPermission(req.crmUser, permission)) return next();
   return res.status(403).json({ success: false, message: 'O seu perfil não tem permissão para aceder a estes dados.' });
+});
+
+app.get('/api/orders/notification-settings', (req, res) => {
+  res.json({ success: true, configured: orderEmailConfigured(), from: CRM_EMAIL_FROM });
+});
+
+app.post('/api/orders/:id/status', async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    const status = String(req.body?.status || '').trim().toLowerCase();
+    const notifyCustomer = req.body?.notifyCustomer === true;
+    if (!isSafeIdentifier(id) || !Object.hasOwn(ORDER_EMAIL.STATUS_LABELS, status)) {
+      return res.status(400).json({ success: false, message: 'Pedido ou estado inválido.' });
+    }
+    const ref = db.collection('events').doc(id);
+    const snapshot = await ref.get();
+    if (!snapshot.exists || snapshot.data()?.deleted || snapshot.data()?.schema !== 'pedido') {
+      return res.status(404).json({ success: false, message: 'Pedido não encontrado.' });
+    }
+    const before = snapshot.data();
+    if (before.payload?.status === status) return res.status(409).json({ success: false, message: 'O pedido já está neste estado. Use “Notificar cliente” para enviar uma nova mensagem.' });
+    const recipient = notifyCustomer ? orderNotificationRecipient(before.payload, req.body?.email) : '';
+    if (notifyCustomer && !recipient) return res.status(422).json({ success: false, message: 'Indique um email válido para o cliente.' });
+    if (notifyCustomer && !orderEmailConfigured()) return res.status(503).json({ success: false, message: 'O envio de emails do CRM ainda não está configurado. Pode alterar o estado sem enviar email.' });
+    const now = new Date().toISOString();
+    const payload = {
+      ...(before.payload || {}), status,
+      ...(recipient ? { email: recipient } : {}),
+      ...(status === 'concluido' && !before.payload?.producaoConcluidaEm ? { producaoConcluidaEm: now } : {}),
+      ...(status === 'pronto_levantamento' ? { prontoLevantamentoEm: now } : {}),
+      ...(status === 'entregue' ? { dataFechamento: before.payload?.dataFechamento || now, entregueEm: now } : {})
+    };
+    const after = ENTITY_LINKS.normalizeEvent(id, { ...before, payload, pageId: 'pedidos', timestamp: now, updated_at: now, updated: true, deleted: false });
+    await ref.set(after);
+    await recordAudit(req, 'order.status.changed', { entityType: 'pedido', entityId: id, before, after, metadata: { notifyCustomer } });
+    const shopifySync = await queueCrmOrderStatusSync(id, before, after, now);
+    let notification = null;
+    if (notifyCustomer) {
+      try { notification = await queueOrderStatusEmail(id, payload, recipient, now); }
+      catch (error) {
+        console.error(`Falha ao agendar email do pedido ${id}:`, error.message);
+        notification = { status: 'failed', message: 'Estado guardado, mas não foi possível agendar o email.' };
+      }
+    }
+    res.json({ success: true, id, status, shopifySync, notification });
+  } catch (error) {
+    console.error('Erro ao alterar estado do pedido:', error);
+    res.status(500).json({ success: false, message: 'Não foi possível alterar o estado do pedido.' });
+  }
+});
+
+app.post('/api/orders/:id/notify', async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!isSafeIdentifier(id)) return res.status(400).json({ success: false, message: 'Pedido inválido.' });
+    const snapshot = await db.collection('events').doc(id).get();
+    if (!snapshot.exists || snapshot.data()?.deleted || snapshot.data()?.schema !== 'pedido') return res.status(404).json({ success: false, message: 'Pedido não encontrado.' });
+    const payload = snapshot.data().payload || {};
+    if (!Object.hasOwn(ORDER_EMAIL.STATUS_LABELS, payload.status)) return res.status(400).json({ success: false, message: 'O pedido não tem um estado válido para notificação.' });
+    const recipient = orderNotificationRecipient(payload, req.body?.email);
+    if (!recipient) return res.status(422).json({ success: false, message: 'Indique um email válido para o cliente.' });
+    if (!orderEmailConfigured()) return res.status(503).json({ success: false, message: 'O envio de emails do CRM ainda não está configurado.' });
+    if (recipient !== ORDER_EMAIL.validEmail(payload.email)) {
+      const updated = { ...snapshot.data(), payload: { ...payload, email: recipient }, updated_at: new Date().toISOString() };
+      await db.collection('events').doc(id).set(updated);
+      await recordAudit(req, 'order.email.updated', { entityType: 'pedido', entityId: id, before: snapshot.data(), after: updated });
+    }
+    const notification = await queueOrderStatusEmail(id, payload, recipient);
+    await recordAudit(req, 'order.notification.requested', { entityType: 'pedido', entityId: id, metadata: { status: payload.status, recipient, jobId: notification.jobId } });
+    res.json({ success: true, notification });
+  } catch (error) {
+    console.error('Erro ao notificar cliente:', error);
+    res.status(500).json({ success: false, message: 'Não foi possível agendar o email ao cliente.' });
+  }
 });
 
 app.get('/api/ai/status', async (req, res) => {
@@ -4891,7 +5142,8 @@ async function updateOrderFromAiAction(req, data = {}) {
     entityType: 'pedido', entityId: orderId, before, after: updated,
     metadata: { orderNumber: payload.numero, confirmed: true, changes: data.changes || [] }
   });
-  return { id: orderId, number: payload.numero, customer: payload.cliente, total: payload.total, status: payload.status };
+  const shopifySync = await queueCrmOrderStatusSync(orderId, before, updated, now);
+  return { id: orderId, number: payload.numero, customer: payload.cliente, total: payload.total, status: payload.status, ...(shopifySync ? { shopifySync } : {}) };
 }
 
 async function createFiscalDocumentFromAiAction(req, data = {}) {
@@ -5369,7 +5621,7 @@ const CRM_AI_TOOLS = [
         installation_value: { type: ['number', 'null'], minimum: 0 }, installation_vat_applicable: { type: ['boolean', 'null'] },
         vies_status: { type: ['string', 'null'], enum: ['not_checked', 'valid', 'invalid', 'unavailable', 'not_applicable', null] },
         transport_evidence: { type: ['boolean', 'null'] }, notes: { type: ['string', 'null'] },
-        status: { type: ['string', 'null'], description: 'pendente, processamento, concluido, entregue ou cancelado.' },
+        status: { type: ['string', 'null'], description: 'pendente, aceite, processamento, concluido, pronto_levantamento, enviado, entregue ou cancelado.' },
         products: {
           type: ['array', 'null'], maxItems: 30,
           items: {
@@ -8631,6 +8883,14 @@ app.post('/api/database/commit', async (req, res) => {
       ? await classifyExpensePayloadByKnownSupplier(payload, now)
       : { payload };
     const enrichedPayload = await bindTechnicalRecipeSnapshots(schema, classification.payload, existingEvent?.payload || {});
+    const notifyCustomer = schema === 'pedido' && req.body?.notifyCustomer === true;
+    const notificationPayload = notifyCustomer ? { ...(existingEvent?.payload || {}), ...enrichedPayload } : null;
+    const notificationRecipient = notifyCustomer ? orderNotificationRecipient(notificationPayload) : '';
+    if (notifyCustomer && !Object.hasOwn(ORDER_EMAIL.STATUS_LABELS, notificationPayload.status)) {
+      return res.status(400).json({ success: false, message: 'Escolha um estado válido antes de notificar o cliente.' });
+    }
+    if (notifyCustomer && !notificationRecipient) return res.status(422).json({ success: false, message: 'Indique um email válido para o cliente.' });
+    if (notifyCustomer && !orderEmailConfigured()) return res.status(503).json({ success: false, message: 'O envio de emails do CRM ainda não está configurado. Guarde sem email ou configure o SMTP.' });
     const event = {
       schema,
       payload: enrichedPayload,
@@ -8672,7 +8932,16 @@ app.post('/api/database/commit', async (req, res) => {
       after: auditAfter,
       metadata: { pageId: event.pageId }
     });
-    res.json({ status: 'success', success: true, message: 'Evento salvo no Firebase', autoClassified: Boolean(classification.classified), ...result, event: auditAfter });
+    const shopifySync = await queueCrmOrderStatusSync(recordId, existingEvent, auditAfter, now);
+    let notification = null;
+    if (notifyCustomer) {
+      try { notification = await queueOrderStatusEmail(recordId, auditAfter.payload, notificationRecipient, now); }
+      catch (error) {
+        console.error(`Falha ao agendar email do pedido ${recordId}:`, error.message);
+        notification = { status: 'failed', message: 'Pedido guardado, mas não foi possível agendar o email.' };
+      }
+    }
+    res.json({ status: 'success', success: true, message: 'Evento salvo no Firebase', autoClassified: Boolean(classification.classified), ...result, event: auditAfter, ...(shopifySync ? { shopifySync } : {}), ...(notification ? { notification } : {}) });
   } catch (error) {
     console.error('Erro ao salvar:', error);
     res.status(500).json({ error: 'Não foi possível salvar o registro.' });

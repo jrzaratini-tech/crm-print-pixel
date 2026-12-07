@@ -676,6 +676,18 @@
             cursor: pointer;
             min-width: 150px;
         }
+        .action-btn.notify:hover { background:#e8f7fb; color:#087d98; border-color:#27b8d5; }
+        .order-notify-dialog { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); margin:0; border:0; border-radius:14px; padding:0; width:min(440px,calc(100vw - 32px)); max-height:calc(100vh - 32px); overflow:auto; color:var(--text-primary); background:var(--card-bg); box-shadow:0 24px 70px rgba(0,0,0,.25); }
+        .order-notify-dialog::backdrop { background:rgba(16,24,32,.58); }
+        .order-notify-dialog__body { padding:26px; display:grid; gap:14px; }
+        .order-notify-dialog h2 { margin:0; font-size:20px; }
+        .order-notify-dialog p { margin:0; color:var(--text-secondary); line-height:1.5; }
+        .order-notify-dialog label { display:grid; gap:6px; font-weight:600; }
+        .order-notify-dialog input { padding:11px; border:1px solid var(--border-color); border-radius:8px; background:var(--card-bg); color:var(--text-primary); }
+        .order-notify-dialog__actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
+        .order-notify-dialog__actions button { padding:10px 12px; border-radius:8px; border:1px solid var(--border-color); background:var(--card-bg); color:var(--text-primary); cursor:pointer; font-weight:700; }
+        .order-notify-dialog__actions .primary { background:#087d98; border-color:#087d98; color:white; }
+        .order-notify-dialog__actions button:disabled { opacity:.5; cursor:not-allowed; }
         
         .payment-status-badge {
             font-size: 11px;
@@ -1122,6 +1134,20 @@
         </div>
     </div>
 
+    <dialog class="order-notify-dialog" id="orderNotifyDialog" aria-labelledby="orderNotifyTitle">
+        <div class="order-notify-dialog__body">
+            <h2 id="orderNotifyTitle">Atualizar pedido</h2>
+            <p id="orderNotifySummary"></p>
+            <label>Email do cliente<input id="orderNotifyEmail" type="email" autocomplete="email" placeholder="cliente@exemplo.com"></label>
+            <p id="orderNotifyHelp"></p>
+            <div class="order-notify-dialog__actions">
+                <button type="button" id="orderNotifyCancel">Cancelar</button>
+                <button type="button" id="orderNotifySilent">Alterar sem email</button>
+                <button type="button" class="primary" id="orderNotifySend">Alterar e enviar email</button>
+            </div>
+        </div>
+    </dialog>
+
     <script>
         // ============================================
         // SISTEMA DE GESTÃO DE PEDIDOS - COMPATÍVEL COM NOVO FORMULÁRIO
@@ -1275,6 +1301,7 @@
                         // Garantir que temos todos os campos necessários do schema
                         const pedidoFormatado = {
                             id: event.id,
+                            email: payload.email || payload.emailCliente || '',
                             cliente: payload.cliente || 'Cliente não informado',
                             empresa: payload.empresa || 'Empresa não informada',
                             nif: payload.nif || '',
@@ -1343,7 +1370,7 @@
                 const total = todosPedidos.length;
                 const pendentes = todosPedidos.filter(p => p.status === 'pendente').length;
                 const processamento = todosPedidos.filter(p => p.status === 'processamento').length;
-                const concluidos = todosPedidos.filter(p => p.status === 'concluido').length;
+                const concluidos = todosPedidos.filter(p => ['concluido', 'pronto_levantamento'].includes(p.status)).length;
                 
                 console.log(`📊 Contadores: Total=${total}, Pendentes=${pendentes}, Processamento=${processamento}, Concluídos=${concluidos}`);
                 
@@ -1534,6 +1561,9 @@
                             <button class="action-btn view" title="Ver detalhes" data-id="${pedido.id}">
                                 <i class="fas fa-eye"></i>
                             </button>
+                            <button class="action-btn notify" title="Notificar cliente por email" aria-label="Notificar cliente por email" data-id="${pedido.id}">
+                                <i class="fas fa-envelope"></i>
+                            </button>
                             <button class="action-btn delete" title="Excluir pedido definitivamente" data-id="${pedido.id}">
                                 <i class="fas fa-trash-alt"></i>
                             </button>
@@ -1604,8 +1634,11 @@
                         <div class="pedido-status">
                             <select class="status-select" data-id="${pedido.id}">
                                 <option value="pendente" ${pedido.status === 'pendente' ? 'selected' : ''}>Pendente</option>
+                                <option value="aceite" ${pedido.status === 'aceite' ? 'selected' : ''}>Aceite</option>
                                 <option value="processamento" ${pedido.status === 'processamento' ? 'selected' : ''}>Em Processamento</option>
                                 <option value="concluido" ${pedido.status === 'concluido' ? 'selected' : ''}>Concluído</option>
+                                <option value="pronto_levantamento" ${pedido.status === 'pronto_levantamento' ? 'selected' : ''}>Pronto para levantamento</option>
+                                <option value="enviado" ${pedido.status === 'enviado' ? 'selected' : ''}>Enviado</option>
                                 <option value="entregue" ${pedido.status === 'entregue' ? 'selected' : ''}>Entregue</option>
                                 <option value="cancelado" ${pedido.status === 'cancelado' ? 'selected' : ''}>Cancelado</option>
                             </select>
@@ -1620,6 +1653,7 @@
                 const paymentBtn = card.querySelector('.action-btn.payment');
                 const editBtn = card.querySelector('.action-btn.edit');
                 const viewBtn = card.querySelector('.action-btn.view');
+                const notifyBtn = card.querySelector('.action-btn.notify');
                 const deleteBtn = card.querySelector('.action-btn.delete');
                 const statusSelect = card.querySelector('.status-select');
                 
@@ -1635,6 +1669,11 @@
                 shippingLabelBtn.addEventListener('click', () => imprimirEtiquetaCtt(pedido));
                 editBtn.addEventListener('click', () => editarPedido(pedido.id));
                 viewBtn.addEventListener('click', () => abrirModalDetalhes(pedido));
+                notifyBtn.addEventListener('click', async () => {
+                    notifyBtn.disabled = true;
+                    try { await notificarClientePedido(pedido); }
+                    finally { notifyBtn.disabled = false; }
+                });
                 deleteBtn.addEventListener('click', () => excluirPedido(pedido.id, pedido.numero || pedido.cliente || 'este pedido'));
                 statusSelect.addEventListener('change', (e) => atualizarStatusPedido(pedido.id, e.target.value, card));
                 
@@ -1807,8 +1846,11 @@ body { padding: 7mm; }
                 const getStatusInfo = (status) => {
                     switch(status) {
                         case 'pendente': return { texto: 'Pendente', classe: 'status-pendente' };
+                        case 'aceite': return { texto: 'Aceite', classe: 'status-processamento' };
                         case 'processamento': return { texto: 'Em Processamento', classe: 'status-processamento' };
                         case 'concluido': return { texto: 'Concluído', classe: 'status-concluido' };
+                        case 'pronto_levantamento': return { texto: 'Pronto para levantamento', classe: 'status-concluido' };
+                        case 'enviado': return { texto: 'Enviado', classe: 'status-processamento' };
                         case 'entregue': return { texto: 'Entregue', classe: 'status-concluido' };
                         case 'cancelado': return { texto: 'Cancelado', classe: 'status-pendente' };
                         default: return { texto: status, classe: '' };
@@ -2036,138 +2078,87 @@ body { padding: 7mm; }
                 }
             }
             
-            // 🔥 FUNÇÃO CORRIGIDA: Atualizar status do pedido sem duplicar
+            async function abrirDialogoNotificacao(pedido, novoStatus, apenasEmail = false) {
+                const dialog = document.getElementById('orderNotifyDialog');
+                const title = document.getElementById('orderNotifyTitle');
+                const summary = document.getElementById('orderNotifySummary');
+                const emailInput = document.getElementById('orderNotifyEmail');
+                const help = document.getElementById('orderNotifyHelp');
+                const sendButton = document.getElementById('orderNotifySend');
+                const silentButton = document.getElementById('orderNotifySilent');
+                const cancelButton = document.getElementById('orderNotifyCancel');
+                const labels = { pendente:'Pendente', aceite:'Aceite', processamento:'Em processamento', concluido:'Concluído', pronto_levantamento:'Pronto para levantamento', enviado:'Enviado', entregue:'Entregue', cancelado:'Cancelado' };
+                const settings = await fetch('/api/orders/notification-settings').then(response => response.json()).catch(() => ({ configured:false }));
+                title.textContent = apenasEmail ? 'Notificar cliente' : 'Atualizar estado do pedido';
+                summary.textContent = `Pedido ${pedido.numero}: ${apenasEmail ? labels[pedido.status] : `${labels[pedido.status]} → ${labels[novoStatus]}`}.`;
+                emailInput.value = pedido.email || '';
+                help.textContent = settings.configured
+                    ? `O email será enviado pelo CRM a partir de ${settings.from}.`
+                    : apenasEmail
+                        ? 'O envio de emails ainda não está configurado no CRM.'
+                        : 'O envio de emails ainda não está configurado. Pode alterar o estado sem email.';
+                silentButton.hidden = apenasEmail;
+                sendButton.textContent = apenasEmail ? 'Enviar email' : 'Alterar e enviar email';
+                const refreshSend = () => { sendButton.disabled = !settings.configured || !emailInput.validity.valid || !emailInput.value.trim(); };
+                refreshSend();
+                return new Promise(resolve => {
+                    const finish = result => { dialog.close(); resolve(result); };
+                    emailInput.oninput = refreshSend;
+                    cancelButton.onclick = () => finish(null);
+                    silentButton.onclick = () => finish({ notifyCustomer:false });
+                    sendButton.onclick = () => finish({ notifyCustomer:true, email:emailInput.value.trim() });
+                    dialog.onclose = () => resolve(null);
+                    dialog.showModal();
+                });
+            }
+
             async function atualizarStatusPedido(pedidoId, novoStatus, cardElement) {
+                const pedido = todosPedidos.find(item => item.id === pedidoId);
+                const statusSelect = cardElement.querySelector('.status-select');
+                if (!pedido || pedido.status === novoStatus) return;
+                const anterior = pedido.status;
                 try {
-                    console.log(`🔄 Atualizando status do pedido ${pedidoId} para: ${novoStatus}`);
-                    
-                    // Desabilitar o select durante a atualização
-                    const statusSelect = cardElement.querySelector('.status-select');
+                    const choice = await abrirDialogoNotificacao(pedido, novoStatus);
+                    if (!choice) { statusSelect.value = anterior; return; }
                     statusSelect.disabled = true;
-                    
-                    // Buscar o evento original do pedido
-                    const response = await fetch('/api/database/query', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        },
-                        body: JSON.stringify({
-                            schema: 'pedido',
-                            filters: {}  // Buscar todos
-                        })
+                    const response = await fetch(`/api/orders/${encodeURIComponent(pedidoId)}/status`, {
+                        method:'POST', headers:{ 'Content-Type':'application/json' },
+                        body:JSON.stringify({ status:novoStatus, ...choice })
                     });
-                    
-                    if (!response.ok) {
-                        throw new Error('Erro ao buscar pedidos');
-                    }
-                    
                     const result = await response.json();
-                    const eventos = result.events || [];
-                    
-                    // 🔥 CORREÇÃO: Encontrar o evento mais recente para este pedido
-                    const eventosDoPedido = eventos
-                        .filter(evento => evento.id === pedidoId && evento.schema === 'pedido' && !evento.deleted)
-                        .sort((a, b) => {
-                            const timeA = new Date(a.timestamp || a.created_at || 0).getTime();
-                            const timeB = new Date(b.timestamp || b.created_at || 0).getTime();
-                            return timeB - timeA; // Mais recente primeiro
-                        });
-                    
-                    if (eventosDoPedido.length === 0) {
-                        throw new Error('Pedido não encontrado');
-                    }
-                    
-                    // Usar o evento mais recente como base
-                    const eventoMaisRecente = eventosDoPedido[0];
-                    
-                    // Criar payload atualizado mantendo todos os dados originais
-                    const payloadAtualizado = {
-                        ...eventoMaisRecente.payload,
-                        status: novoStatus,
-                        ...(novoStatus === 'concluido' && !eventoMaisRecente.payload?.producaoConcluidaEm ? { producaoConcluidaEm: new Date().toISOString() } : {}),
-                        ...(novoStatus === 'entregue' ? {
-                            dataFechamento: eventoMaisRecente.payload?.dataFechamento || new Date().toISOString(),
-                            entregueEm: eventoMaisRecente.payload?.entregueEm || new Date().toISOString()
-                        } : {}),
-                        updated_at: new Date().toISOString()
-                    };
-                    
-                    // 🔥 CORREÇÃO: Usar o mesmo ID do pedido original (não criar novo)
-                    // No Firebase com Event Sourcing, cada alteração é um novo documento
-                    // mas com o MESMO ID de pedido para manter a "linha do tempo"
-                    const eventoAtualizacao = {
-                        id: pedidoId, // Manter o mesmo ID para linkar ao pedido original
-                        schema: 'pedido',
-                        payload: payloadAtualizado,
-                        pageId: 'pedidos',
-                        timestamp: new Date().toISOString(),
-                        deleted: false
-                    };
-                    
-                    // Enviar para Firebase via API Core
-                    const commitResponse = await fetch('/api/database/commit', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        },
-                        body: JSON.stringify(eventoAtualizacao)
-                    });
-                    
-                    if (!commitResponse.ok) {
-                        throw new Error('Erro ao atualizar pedido');
-                    }
-                    
-                    const commitResult = await commitResponse.json();
-                    
-                    if (commitResult.success) {
-                        console.log(`✅ Status do pedido ${pedidoId} atualizado para: ${novoStatus}`);
-                        
-                        // Feedback visual de sucesso
-                        statusSelect.style.backgroundColor = '#10b981';
-                        statusSelect.style.color = 'white';
-                        
-                        setTimeout(() => {
-                            statusSelect.style.backgroundColor = '';
-                            statusSelect.style.color = '';
-                            statusSelect.disabled = false;
-                        }, 1000);
-                        
-                        // 🔥 CORREÇÃO: Atualizar localmente SEM duplicar
-                        // Encontrar o pedido no array local e atualizar
-                        const pedidoIndex = todosPedidos.findIndex(p => p.id === pedidoId);
-                        if (pedidoIndex !== -1) {
-                            todosPedidos[pedidoIndex].status = novoStatus;
-                        }
-                        
-                        // Atualizar a classe do card
-                        cardElement.className = `pedido-card ${novoStatus}${todosPedidos[pedidoIndex]?.pedidoSite ? ' site-order' : ''}`;
-                        
-                        // Recarregar todos os pedidos para garantir consistência
-                        // (opcional, mas seguro para garantir que todos os dados estão sincronizados)
-                        setTimeout(() => {
-                            carregarPedidos();
-                        }, 500);
-                    } else {
-                        throw new Error('Falha ao salvar no Firebase');
-                    }
-                    
+                    if (!response.ok || !result.success) throw new Error(result.message || 'Não foi possível atualizar o pedido.');
+                    pedido.status = novoStatus;
+                    if (choice.email) pedido.email = choice.email;
+                    cardElement.className = `pedido-card ${novoStatus}${pedido.pedidoSite ? ' site-order' : ''}`;
+                    const messages = [];
+                    if (result.notification?.status === 'sent') messages.push('Email aceite pelo servidor de envio.');
+                    if (result.notification?.status === 'queued') messages.push('O email ficou em fila para nova tentativa.');
+                    if (result.notification?.status === 'failed') messages.push('Não foi possível agendar o email.');
+                    if (result.shopifySync?.status === 'queued') messages.push('A sincronização Shopify ficou em fila.');
+                    if (result.shopifySync?.status === 'failed') messages.push('A sincronização Shopify falhou.');
+                    if (messages.length) alert(messages.join('\n'));
+                    await carregarPedidos();
                 } catch (error) {
-                    console.error('❌ Erro ao atualizar status:', error);
-                    
-                    // Reativar o select em caso de erro
-                    const statusSelect = cardElement?.querySelector('.status-select');
-                    if (statusSelect) {
-                        statusSelect.disabled = false;
-                        statusSelect.style.backgroundColor = '#ef4444';
-                        statusSelect.style.color = 'white';
-                        
-                        setTimeout(() => {
-                            statusSelect.style.backgroundColor = '';
-                            statusSelect.style.color = '';
-                        }, 2000);
-                    }
-                    
-                    alert('Erro ao atualizar status do pedido. Tente novamente.');
+                    statusSelect.value = anterior;
+                    alert(error.message || 'Não foi possível atualizar o pedido.');
+                } finally {
+                    statusSelect.disabled = false;
+                }
+            }
+
+            async function notificarClientePedido(pedido) {
+                try {
+                    const choice = await abrirDialogoNotificacao(pedido, pedido.status, true);
+                    if (!choice) return;
+                    const response = await fetch(`/api/orders/${encodeURIComponent(pedido.id)}/notify`, {
+                        method:'POST', headers:{ 'Content-Type':'application/json' },
+                        body:JSON.stringify({ email:choice.email })
+                    });
+                    const result = await response.json();
+                    if (!response.ok || !result.success) throw new Error(result.message || 'Não foi possível notificar o cliente.');
+                    alert(result.notification?.status === 'sent' ? 'Email aceite pelo servidor de envio.' : 'O email ficou em fila para nova tentativa.');
+                } catch (error) {
+                    alert(error.message || 'Não foi possível notificar o cliente.');
                 }
             }
             

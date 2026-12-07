@@ -185,7 +185,7 @@ function normalizeOrderUpdate(input = {}, current = {}, actor = {}) {
   Object.keys(labels).forEach(key => { if (supplied(input[key])) changes.push(labels[key]); });
   if (!changes.length) normalized.errors.push('Indique pelo menos uma alteração para o pedido.');
   const requestedStatus = clean(pick(input.status, current.status || 'pendente'), 40).toLowerCase();
-  const allowedStatuses = new Set(['pendente', 'processamento', 'em_producao', 'em produção', 'em producao', 'concluido', 'concluído', 'entregue', 'cancelado']);
+  const allowedStatuses = new Set(['pendente', 'aceite', 'processamento', 'em_producao', 'em produção', 'em producao', 'concluido', 'concluído', 'pronto_levantamento', 'enviado', 'entregue', 'cancelado']);
   if (!allowedStatuses.has(requestedStatus)) normalized.errors.push('Estado do pedido inválido.');
   const payload = {
     ...current,

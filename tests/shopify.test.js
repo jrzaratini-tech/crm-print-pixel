@@ -13,6 +13,14 @@ test('valida HMAC Shopify sobre o corpo bruto e domínio oficial', () => {
   assert.equal(SHOPIFY.validShopDomain('print-pixel.myshopify.com.attacker.test'), false);
 });
 
+test('sincroniza apenas mudanças de estado de pedidos Shopify com ID válido', () => {
+  const previous = { source: 'shopify', externalOrderId: '123', status: 'pendente' };
+  assert.deepEqual(SHOPIFY.crmStatusSync(previous, { ...previous, status: 'processamento' }), { externalOrderId: '123', status: 'processamento' });
+  assert.equal(SHOPIFY.crmStatusSync(previous, { ...previous }), null);
+  assert.equal(SHOPIFY.crmStatusSync(previous, { ...previous, source: 'manual', origem: 'manual', status: 'processamento' }), null);
+  assert.equal(SHOPIFY.crmStatusSync(previous, { ...previous, externalOrderId: '123/evil', status: 'processamento' }), null);
+});
+
 test('normaliza pedido Shopify e bloqueia produção sem pagamento ou mapeamento', () => {
   const order = SHOPIFY.normalizeOrder({
     id: 123, name: '#1001', email: 'CLIENTE@EXAMPLE.COM', currency: 'EUR', financial_status: 'pending',
@@ -34,6 +42,7 @@ test('pedido pago e mapeado fica elegível quando contém arte', () => {
   assert.deepEqual(SHOPIFY.orderExceptions(order, new Map([['neon-01', { productId: 'default-neon-led' }]])), []);
   const crm = SHOPIFY.toCrmOrder(order, new Map([['neon-01', { productId: 'default-neon-led', recipeId: 'recipe-neon-v1' }]]), { now: '2026-10-20T12:00:00.000Z' });
   assert.equal(crm.origem, 'shopify');
+  assert.equal(crm.status, 'pendente');
   assert.equal(crm.produtos[0].productId, 'default-neon-led');
   assert.equal(crm.produtos[0].recipeId, 'recipe-neon-v1');
 });

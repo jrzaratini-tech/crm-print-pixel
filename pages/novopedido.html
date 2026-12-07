@@ -753,6 +753,10 @@
                         <label for="cliente" class="required">Nome do Cliente</label>
                         <input type="text" id="cliente" name="cliente" data-bind="pedido.cliente" required>
                     </div>
+                    <div class="form-group">
+                        <label for="email">Email para atualizações do pedido</label>
+                        <input type="email" id="email" name="email" data-bind="pedido.email" autocomplete="email" placeholder="cliente@exemplo.com">
+                    </div>
                     
                     <div class="form-group">
                         <label for="empresa" class="required">Nome da Empresa</label>
@@ -917,12 +921,24 @@
                                 <label for="statusPendente">Pendente</label>
                             </div>
                             <div class="status-option">
+                                <input type="radio" id="statusAceite" name="status" value="aceite" data-bind="pedido.status">
+                                <label for="statusAceite">Aceite</label>
+                            </div>
+                            <div class="status-option">
                                 <input type="radio" id="statusProcessamento" name="status" value="processamento" data-bind="pedido.status">
                                 <label for="statusProcessamento">Em Processamento</label>
                             </div>
                             <div class="status-option">
                                 <input type="radio" id="statusConcluido" name="status" value="concluido" data-bind="pedido.status">
                                 <label for="statusConcluido">Concluído</label>
+                            </div>
+                            <div class="status-option">
+                                <input type="radio" id="statusProntoLevantamento" name="status" value="pronto_levantamento" data-bind="pedido.status">
+                                <label for="statusProntoLevantamento">Pronto para levantamento</label>
+                            </div>
+                            <div class="status-option">
+                                <input type="radio" id="statusEnviado" name="status" value="enviado" data-bind="pedido.status">
+                                <label for="statusEnviado">Enviado</label>
                             </div>
                             <div class="status-option">
                                 <input type="radio" id="statusEntregue" name="status" value="entregue" data-bind="pedido.status">
@@ -933,6 +949,10 @@
                                 <label for="statusCancelado">Cancelado</label>
                             </div>
                         </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="notifyOnSave"><input type="checkbox" id="notifyOnSave"> Enviar email ao cliente ao guardar este pedido</label>
+                        <div class="field-note">O email apresenta o estado selecionado. Requer endereço do cliente e SMTP configurado no CRM.</div>
                     </div>
                 </div>
                 
@@ -1382,6 +1402,7 @@
                     
                     // Preencher campos do formulário
                     document.getElementById('cliente').value = pedido.cliente || '';
+                    document.getElementById('email').value = pedido.email || pedido.emailCliente || '';
                     document.getElementById('empresa').value = pedido.empresa || '';
                     document.getElementById('nif').value = pedido.nif || '';
                     customerTypeInput.value = pedido.customerType || (pedido.empresa ? 'business' : 'consumer');

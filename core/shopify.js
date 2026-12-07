@@ -286,7 +286,7 @@ function toCrmOrder(order = {}, mappings = new Map(), options = {}) {
     tipoEntrega: order.fulfillmentMode,
     levantamentoLoja: order.pickup,
     metodoEntrega: order.deliveryLabel,
-    status: order.cancelled ? 'cancelado' : 'processamento',
+    status: order.cancelled ? 'cancelado' : 'pendente',
     origem: 'shopify',
     source: 'shopify',
     externalOrderId: order.externalOrderId,
@@ -328,6 +328,16 @@ function toCrmOrder(order = {}, mappings = new Map(), options = {}) {
   };
 }
 
+const CRM_ORDER_STATUSES = new Set(['pendente', 'aceite', 'processamento', 'concluido', 'pronto_levantamento', 'enviado', 'entregue', 'cancelado']);
+
+function crmStatusSync(previous = {}, next = {}) {
+  if (String(next.source || next.origem || '').toLowerCase() !== 'shopify') return null;
+  const externalOrderId = String(next.externalOrderId || next.shopifyOrderId || '').trim();
+  const status = String(next.status || '').trim().toLowerCase();
+  if (!/^\d+$/.test(externalOrderId) || !CRM_ORDER_STATUSES.has(status) || status === String(previous.status || '').toLowerCase()) return null;
+  return { externalOrderId, status };
+}
+
 function reconcileOrders(shopifyOrders = [], crmOrders = []) {
   const external = new Map(shopifyOrders.map(order => [String(order.externalOrderId || order.id), order]));
   const internal = new Map(crmOrders.map(order => [String(order.externalOrderId || order.shopifyOrderId), order]));
@@ -346,4 +356,4 @@ function reconcileOrders(shopifyOrders = [], crmOrders = []) {
   return { checkedShopify: external.size, checkedCrm: internal.size, missingInCrm, missingInShopify, mismatches, ok: !missingInCrm.length && !missingInShopify.length && !mismatches.length };
 }
 
-module.exports = { STANDARD_SITE_PRODUCTS, addressText, fiscalTaxId, fulfillmentMode, mappingForLine, normalizeAddress, normalizeLine, normalizeOrder, orderExceptions, reconcileOrders, standardSiteMapping, toCrmOrder, validShopDomain, verifyWebhook, webhookMetadata };
+module.exports = { STANDARD_SITE_PRODUCTS, addressText, crmStatusSync, fiscalTaxId, fulfillmentMode, mappingForLine, normalizeAddress, normalizeLine, normalizeOrder, orderExceptions, reconcileOrders, standardSiteMapping, toCrmOrder, validShopDomain, verifyWebhook, webhookMetadata };

@@ -97,6 +97,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         pageId: pageId,
                         timestamp: new Date().toISOString()
                     };
+                    if (schema === 'pedido') dadosEnvio.notifyCustomer = document.getElementById('notifyOnSave')?.checked === true;
                     
                     // SE FOR ATUALIZAÇÃO: Adicionar o ID do documento existente
                     if (isUpdate) {
@@ -118,6 +119,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     
                     if (response.ok) {
                         const result = await response.json();
+                        if (schema === 'pedido' && result.notification) {
+                            const notice = result.notification.status === 'sent'
+                                ? 'Email aceite pelo servidor de envio.'
+                                : result.notification.status === 'queued'
+                                    ? 'Email em fila para nova tentativa.'
+                                    : 'Não foi possível agendar o email.';
+                            alert(notice);
+                            const checkbox = document.getElementById('notifyOnSave');
+                            if (checkbox) checkbox.checked = false;
+                        }
                         console.log('✅ Resposta do Firebase:', result);
                         
                         // Disparar evento de sucesso
@@ -170,8 +181,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                         
                     } else {
-                        const errorText = await response.text();
-                        throw new Error(`Falha na API: ${errorText}`);
+                        const errorBody = await response.json().catch(() => ({}));
+                        throw new Error(errorBody.message || errorBody.error || `Falha na API: ${response.status}`);
                     }
                 } catch (error) {
                     console.error('❌ Erro ao salvar no Firebase:', error);
@@ -195,7 +206,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         commitBtn.disabled = false;
                     }, 2000);
                     
-                    alert('❌ Erro ao salvar dados! Verifique o console para detalhes.');
+                    alert(`❌ ${error.message}`);
                 }
             } else {
                 console.error('❌ Erro: Schema não identificado ou payload vazio');
@@ -527,7 +538,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const totalPedidos = pedidos.length;
         const pendentesPedidos = pedidos.filter(p => p.payload.status === 'pendente').length;
         const processamentoPedidos = pedidos.filter(p => p.payload.status === 'processamento').length;
-        const concluidosPedidos = pedidos.filter(p => p.payload.status === 'concluido').length;
+        const concluidosPedidos = pedidos.filter(p => ['concluido', 'pronto_levantamento'].includes(p.payload.status)).length;
         
         const totalOrcamentos = orcamentos.length;
         const pendentesOrcamentos = orcamentos.filter(o => o.payload.status === 'pendente').length;

@@ -2966,9 +2966,9 @@
                             totalPedidosValor += valorFaturamento;
                             
                             // Contar pedidos por status
-                            if (status === 'pendente' || status === 'processamento' || status === 'produção') {
+                            if (status === 'pendente' || status === 'aceite' || status === 'processamento' || status === 'produção' || status === 'enviado') {
                                 pedidosAtivos++;
-                            } else if (status === 'concluido' || status === 'entregue' || status === 'finalizado') {
+                            } else if (status === 'concluido' || status === 'pronto_levantamento' || status === 'entregue' || status === 'finalizado') {
                                 pedidosConcluidos++;
                             }
                             
